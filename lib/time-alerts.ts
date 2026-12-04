@@ -1,0 +1,79 @@
+import { z } from "zod";
+import { addDays, monday, week } from "./dates.ts";
+import { scheduleByDate, type Preferences, type ScheduleDay } from "./schedule.ts";
+import { dateField, shiftSchema, rulesSchema, reminderNames } from "./time-model.ts";
+import { clock, minutes, planned, practiceDates, status } from "./time-tracking.ts";
+
+export const timePlanSchema = z.object({
+  rules: rulesSchema,
+  shift: shiftSchema,
+  exceptions: z.record(dateField, shiftSchema),
+  done: z.record(dateField, z.number().int().min(0).max(3)),
+  reviewed: z.array(dateField).max(1000),
+  startDate: dateField.optional(),
+  oldest: dateField.optional(),
+});
+export type TimePlan = z.infer<typeof timePlanSchema>;
+export function timePlan(p: Preferences): TimePlan | undefined {
+  const t = p.tracking;
+  if (!t?.config.enabled || !t.config.rules.flags.length) return;
+  const result: TimePlan = {
+    ...(t.config.startDate && { startDate: t.config.startDate }),
+    rules: t.config.rules,
+    shift: t.config.shift,
+    exceptions: {},
+    done: {},
+    reviewed: Object.keys(t.reviews),
+  };
+  for (const date of practiceDates(p)) {
+    if (t.config.startDate && date < t.config.startDate) continue;
+    const j = t.days[date],
+      s = j?.shift ?? planned(date, p);
+    if (JSON.stringify(s) !== JSON.stringify(result.shift)) result.exceptions[date] = s;
+    const waived = j && status(date, j, date, "00:00").waived;
+    const mask = waived ? 3 : Number(!!j?.entry) + 2 * Number(!!j?.exit);
+    if (mask) result.done[date] = mask;
+    if (!result.oldest && mask !== 3 && result.rules.flags.includes("old")) result.oldest = date;
+  }
+  return result;
+}
+export function timeAlerts(
+  plan: TimePlan,
+  day: string,
+  overrides: Record<string, Pick<ScheduleDay, "kind">>,
+) {
+  const work = (d: string) =>
+    scheduleByDate.has(d) && (overrides[d]?.kind ?? scheduleByDate.get(d)?.kind) === "hospital";
+  if ((plan.startDate && day < plan.startDate) || !work(day)) return [];
+  const s = plan.exceptions[day] ?? plan.shift,
+    done = plan.done[day] ?? 0;
+  const result: { time: string; id: string; title: string }[] = [];
+  for (const flag of plan.rules.flags) {
+    let time = plan.rules.review;
+    if (flag === "weekly") {
+      if (plan.reviewed.includes(monday(day)) || week(day).filter(work).at(-1) !== day) continue;
+    } else if (flag === "monthly") {
+      let next = addDays(day, 1);
+      while (next.slice(0, 7) === day.slice(0, 7) && !work(next)) next = addDays(next, 1);
+      if (next.slice(0, 7) === day.slice(0, 7)) continue;
+    } else if (flag === "old") {
+      if (!plan.oldest || plan.oldest >= day || week(day).filter(work).at(-1) !== day) continue;
+    } else {
+      const entry = flag.startsWith("entry");
+      if (done & (entry ? 1 : 2)) continue;
+      const at = minutes(entry ? s.start : s.end),
+        tol = entry ? s.early : s.late;
+      const n = flag.endsWith("Before")
+        ? at - plan.rules.before
+        : flag.endsWith("Open")
+          ? at - tol
+          : flag.endsWith("Last")
+            ? at + tol - 1
+            : at + tol + 1;
+      if (n < 0 || n >= 1440) continue;
+      time = clock(n);
+    }
+    result.push({ time, id: "ponto:" + day + ":" + flag, title: reminderNames[flag] });
+  }
+  return result;
+}

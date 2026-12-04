@@ -3,7 +3,11 @@ import { accentColors, cardStyles, type Appearance } from "./appearance.ts";
 import { object, personalId, readActivity, readNotificationSettings, validTime } from "./notifications.ts";
 import { upcomingDates, validBirthday, type Birthday, type DatePreference, type Override, type Preferences } from "./schedule.ts";
 
-export const backupLimit = 1024 * 1024;
+import { validCalendarPreferences } from "./calendar-preferences.ts";
+import { maxPersonalEvents, personalLabels, type PersonalEvent } from "./calendar.ts";
+
+import { trackerSchema } from "./time-model.ts";
+export const backupLimit = 8 * 1024 * 1024;
 export const maxBirthdays = 500;
 export const maxOverrides = 1000;
 export const importantTitles = new Set(upcomingDates("2026-01-01").map(({ title }) => title));
@@ -26,15 +30,34 @@ function personalReminder(value: Record<string, unknown>) {
 const backupFormat = "rotina-aprendiz";
 
 export function exportBackup(preferences: Preferences) {
-  const { theme, accent, cardStyle, birthdays, overrides, dates, notifications } = preferences;
-  return JSON.stringify({ format: backupFormat, version: 1, preferences: { theme, accent, cardStyle, birthdays, overrides, dates, notifications } }, null, 2);
+  const { theme, accent, cardStyle, birthdays, overrides, dates, notifications, calendar, personalEvents, tracking } = preferences;
+  return JSON.stringify({ format: backupFormat, version: tracking ? 2 : 1, preferences: { theme, accent, cardStyle, birthdays, overrides, dates, notifications, calendar, personalEvents, tracking } }, null, 2);
 }
 
 export function readBackup(content: string, today: string): Preferences {
   let file: unknown;
   try { file = JSON.parse(content); } catch { invalid(); }
-  if (!object(file) || file.format !== backupFormat || file.version !== 1 || !object(file.preferences)) invalid();
-  const { theme, accent, cardStyle, birthdays, overrides, dates, notifications } = file.preferences;
+  if (!object(file) || file.format !== backupFormat || (file.version !== 1 && file.version !== 2) || !object(file.preferences)) invalid();
+  if ((file.version === 2) !== (file.preferences.tracking !== undefined)) invalid();
+  const tracking = trackerSchema.optional().safeParse(file.preferences.tracking);
+  if (!tracking.success) invalid();
+  const { theme, accent, cardStyle, birthdays, overrides, dates, notifications, calendar, personalEvents } = file.preferences;
+  if (calendar !== undefined && !validCalendarPreferences(calendar)) invalid();
+  if (personalEvents !== undefined && (!Array.isArray(personalEvents) || personalEvents.length > maxPersonalEvents)) invalid();
+  const eventIds = new Set<string>();
+  const cleanEvents = personalEvents?.map((item: unknown): PersonalEvent => {
+    if (!object(item)) invalid();
+    const { id, date, type, title, notes, startTime, endTime } = item;
+    if (!personalId(id) || eventIds.has(id) || typeof date !== "string" || !isCivilDate(date) ||
+        typeof type !== "string" || !Object.hasOwn(personalLabels, type) || !text(title, 100) ||
+        (notes !== undefined && (typeof notes !== "string" || notes.length > 500)) ||
+        (startTime !== undefined && !validTime(startTime)) || (endTime !== undefined && !validTime(endTime)) ||
+        (type === "note" && startTime !== undefined) || (type === "reminder" && !startTime) ||
+        (endTime !== undefined && (type !== "appointment" || !startTime || endTime <= startTime)) ||
+        (type === "appointment" && !!startTime !== !!endTime)) invalid();
+    eventIds.add(id);
+    return { id, date, title, type: type as PersonalEvent["type"], notes, startTime, endTime };
+  });
   if ((theme !== "auto" && theme !== "light" && theme !== "dark") ||
       (accent !== undefined && (typeof accent !== "string" || !Object.hasOwn(accentColors, accent))) ||
       (cardStyle !== undefined && (typeof cardStyle !== "string" || !Object.hasOwn(cardStyles, cardStyle))) ||
@@ -66,6 +89,6 @@ export function readBackup(content: string, today: string): Preferences {
   if (notifications !== undefined && !settings) invalid();
   return {
     theme, accent: accent as Appearance["accent"] | undefined, cardStyle: cardStyle as Appearance["cardStyle"] | undefined,
-    birthdays: cleanBirthdays, overrides: cleanOverrides, dates: cleanDates, notifications: settings,
+    birthdays: cleanBirthdays, overrides: cleanOverrides, dates: cleanDates, notifications: settings, calendar, personalEvents: cleanEvents, tracking: tracking.data,
   };
 }

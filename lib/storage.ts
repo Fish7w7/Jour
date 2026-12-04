@@ -1,3 +1,4 @@
+import { saoPauloToday } from "./dates.ts";
 import type { Preferences } from "./schedule";
 
 export type PushDevice = { token: string; wanted: boolean };
@@ -14,16 +15,54 @@ function openDatabase() {
   return database;
 }
 
+export function migrateTracking(p: Preferences, today: string): Preferences {
+  const t = p.tracking;
+  if (
+    !t ||
+    t.config.startDate ||
+    (!t.config.enabled && !Object.keys(t.days).length && !Object.keys(t.receipts).length)
+  )
+    return p;
+  return { ...p, tracking: { ...t, config: { ...t.config, startDate: today, confirmStart: true } } };
+}
 export async function readPreferences() {
   const db = await openDatabase();
   return new Promise<Preferences | undefined>((resolve, reject) => {
-    const request = db.transaction("local").objectStore("local").get("preferences");
-    request.onsuccess = () => resolve(request.result);
+    const tx = db.transaction("local", "readwrite"),
+      store = tx.objectStore("local"),
+      request = store.get("preferences");
+    let next: Preferences | undefined;
+    request.onsuccess = () => {
+      if (request.result) {
+        next = migrateTracking(request.result, saoPauloToday());
+        if (next !== request.result) {
+          store.put(next, "preferences");
+          const rev = store.get("push-revision");
+          rev.onsuccess = () => store.put((rev.result ?? 0) + 1, "push-revision");
+        }
+      }
+    };
+    tx.oncomplete = () => resolve(next);
+    tx.onabort = () => reject(tx.error);
     request.onerror = () => reject(request.error);
   });
 }
 
-export async function savePreferences(update: (current: Preferences) => Preferences, defaults: Preferences) {
+export async function readPhoto(id: string): Promise<Blob | undefined> {
+  const db = await openDatabase();
+  return result(
+    db
+      .transaction("local")
+      .objectStore("local")
+      .get("receipt:" + id),
+  );
+}
+
+export async function savePreferences(
+  update: (current: Preferences) => Preferences,
+  defaults: Preferences,
+  photos: Record<string, Blob> = {},
+) {
   const db = await openDatabase();
   return new Promise<Preferences>((resolve, reject) => {
     const transaction = db.transaction("local", "readwrite");
@@ -31,13 +70,28 @@ export async function savePreferences(update: (current: Preferences) => Preferen
     const request = store.get("preferences");
     const revision = store.get("push-revision");
     let next: Preferences;
+    let failure: unknown;
     request.onsuccess = () => {
-      next = update(request.result ?? defaults);
-      store.put(next, "preferences");
+      try {
+        const old: Preferences = request.result ?? defaults;
+        next = migrateTracking(update(old), saoPauloToday());
+        const receipts = next.tracking?.receipts ?? {};
+        for (const [id, r] of Object.entries(old.tracking?.receipts ?? {})) {
+          if (r.photo && !receipts[id]?.photo) store.delete("receipt:" + id);
+        }
+        for (const [id, blob] of Object.entries(photos)) {
+          if (!receipts[id]?.photo) throw Error("Imagem sem comprovante correspondente.");
+          store.put(blob, "receipt:" + id);
+        }
+        store.put(next, "preferences");
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
     };
     revision.onsuccess = () => store.put((revision.result ?? 0) + 1, "push-revision");
     transaction.oncomplete = () => resolve(next);
-    transaction.onabort = () => reject(transaction.error);
+    transaction.onabort = () => reject(failure ?? transaction.error);
   });
 }
 

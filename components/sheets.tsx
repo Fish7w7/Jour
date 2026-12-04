@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { capitalize, countdown, longDate } from "../lib/dates";
+import { capitalize, countdown, dateKey, formatDate, longDate, moveMonth } from "../lib/dates";
 import { eventHours, kinds, schedule, validBirthday, type Birthday, type DatePreference, type Override, type ScheduleKind } from "../lib/schedule";
 import { personalReminderTime, validTime } from "../lib/notifications";
 import { PersonalReminder } from "./notification-settings";
 import { Icon } from "./icon";
-import { CalendarDayDates } from "./calendar-views";
 import type { Entry } from "./schedule-views";
 
 const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC" });
@@ -118,8 +117,8 @@ export function OverrideForm({ entry, onSave, onDelete, pending }: {
   </form>;
 }
 
-export function BirthdayForm({ birthday, today, onSave, onDelete, pending }: {
-  birthday?: Birthday; today: string; onSave: (birthday: Birthday) => void; onDelete: () => void; pending: boolean;
+export function BirthdayForm({ birthday, initialDate, today, onSave, onDelete, pending }: {
+  birthday?: Birthday; initialDate?: string; today: string; onSave: (birthday: Birthday) => void; onDelete: () => void; pending: boolean;
 }) {
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -147,8 +146,8 @@ export function BirthdayForm({ birthday, today, onSave, onDelete, pending }: {
   return <form className="form-stack" onSubmit={submit}>
     <label>Nome<input name="name" required maxLength={80} defaultValue={birthday?.name} /></label>
     <div className="form-columns birthday-fields">
-      <label>Dia<input name="day" type="number" inputMode="numeric" required min={1} max={31} defaultValue={birthday?.day} /></label>
-      <div className="field"><label htmlFor="birthday-month">Mês</label><select id="birthday-month" name="month" defaultValue={birthday?.month ?? 1}>
+      <label>Dia<input name="day" type="number" inputMode="numeric" required min={1} max={31} defaultValue={birthday?.day ?? (initialDate && Number(initialDate.slice(-2)))} /></label>
+      <div className="field"><label htmlFor="birthday-month">Mês</label><select id="birthday-month" name="month" defaultValue={birthday?.month ?? (initialDate ? Number(initialDate.slice(5, 7)) : 1)}>
         {birthdayMonths.map((month, index) => <option key={index} value={index + 1}>{month}</option>)}
       </select></div>
       <label>Ano (opcional)<input name="year" type="number" inputMode="numeric" min={1} max={Number(today.slice(0, 4))} defaultValue={birthday?.year} /></label>
@@ -214,8 +213,8 @@ export function DateForm({ date, today, preference, pending, onSave }: {
   </form>;
 }
 
-function DateSwitch({ name, icon, children, defaultChecked, checked, onChange }: {
-  name: string; icon: "dates" | "calendar" | "bell"; children: ReactNode;
+export function DateSwitch({ name, icon, children, defaultChecked, checked, onChange }: {
+  name: string; icon: Parameters<typeof Icon>[0]["name"]; children: ReactNode;
   defaultChecked?: boolean; checked?: boolean; onChange?: (value: boolean) => void;
 }) {
   return <label className="date-switch">
@@ -225,4 +224,41 @@ function DateSwitch({ name, icon, children, defaultChecked, checked, onChange }:
       onChange={onChange && ((event) => onChange(event.target.checked))} />
     <span className="date-switch-track" aria-hidden="true" />
   </label>;
+}
+
+const months = Array.from({ length: 12 }, (_, index) =>
+  capitalize(formatDate(dateKey(2000, index + 1, 1), { month: "long" })));
+
+export function CalendarPeriodForm({ selected, onSelect }: { selected: string; onSelect: (date: string) => void }) {
+  const [year, month] = selected.split("-").map(Number);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const nextYear = Number(values.get("year"));
+    const nextMonth = Number(values.get("month"));
+    onSelect(moveMonth(selected, (nextYear - year) * 12 + nextMonth - month));
+  }
+
+  return <form className="form-stack" onSubmit={submit}>
+    <div className="form-columns calendar-period-fields">
+      <div className="field">
+        <label htmlFor="calendar-month">Mês</label>
+        <select id="calendar-month" name="month" defaultValue={month}>
+          {months.map((name, index) => <option value={index + 1} key={name}>{name}</option>)}
+        </select>
+      </div>
+      <label>Ano<input type="number" name="year" min={100} max={9998} required inputMode="numeric" defaultValue={year} /></label>
+    </div>
+    <button type="submit" className="primary-button">Ir para o período</button>
+  </form>;
+}
+
+export function CalendarDayDates({ birthdayNames, extraDates }: { birthdayNames: string[]; extraDates: string[] }) {
+  if (!birthdayNames.length && !extraDates.length) return null;
+
+  return <ul className="calendar-day-dates" role="list" aria-label="Aniversários e datas importantes">
+    {birthdayNames.map((name, index) => <li key={index}><Icon name="gift" size={16} /><span>Aniversário de {name}</span></li>)}
+    {extraDates.map((title) => <li key={title}><Icon name="sparkles" size={16} /><span>{title}</span></li>)}
+  </ul>;
 }

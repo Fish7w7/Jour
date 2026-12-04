@@ -1,5 +1,7 @@
 import { importantTitles, maxBirthdays, maxOverrides } from "./backup.ts";
 import { isCivilDate } from "./dates.ts";
+import { maxPersonalEvents } from "./calendar.ts";
+import { timePlanSchema } from "./time-alerts.ts";
 import { object, personalId, readActivity, readNotificationSettings, validTime, type PushPlan } from "./notifications.ts";
 import { validBirthday } from "./schedule.ts";
 
@@ -52,5 +54,18 @@ export function parsePlan(value: unknown): PushPlan | undefined {
     if (!isCivilDate(date) || !activity) return;
     overrides[date] = activity;
   }
-  return { settings, birthdays, dates, overrides };
+  const reminders: NonNullable<PushPlan["reminders"]> = [];
+  if (value.reminders !== undefined) {
+    if (!Array.isArray(value.reminders) || value.reminders.length > maxPersonalEvents) return;
+    const reminderIds = new Set<string>();
+    for (const item of value.reminders) {
+      if (!object(item) || !personalId(item.id) || reminderIds.has(item.id) || typeof item.date !== "string" ||
+          !isCivilDate(item.date) || !validTime(item.time)) return;
+      reminderIds.add(item.id);
+      reminders.push({ id: item.id, date: item.date, time: item.time });
+    }
+  }
+  const tracking = timePlanSchema.optional().safeParse(value.tracking);
+  if (!tracking.success) return;
+  return { settings, birthdays, dates, overrides, ...(tracking.data && {tracking:tracking.data}), ...(reminders.length > 0 && { reminders }) };
 }

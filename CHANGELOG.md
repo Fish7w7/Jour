@@ -1,5 +1,42 @@
 # Histórico de versões
 
+## 1.9.0
+
+### Calendário
+
+- Calendário mensal redesenhado, visão geral da semana, modo semanal por dia e nova visualização Agenda.
+- Navegação por gestos, filtros por categoria, indicadores em pontos, barras ou fundos e resumo mensal. As células representam várias categorias na mesma data.
+- Criação rápida de compromissos, anotações e lembretes, preferências de visualização e melhorias para telas pequenas e navegação por teclado.
+
+### Controle de Ponto Pessoal
+
+- Módulo opcional integrado a Hoje e Calendário. A programação efetiva determina os dias de prática e dispensa o registro nos dias de Senac.
+- Entrada e saída rápidas ou manuais, horários e tolerâncias configuráveis, exceções por data, contagem regressiva e progresso da jornada.
+- Data de início do acompanhamento, histórico com correções, ocorrências e justificativas, central de pendências e conferência semanal.
+
+### Digitalização de comprovantes
+
+- Captura e importação em lote com recorte, rotação, brilho e contraste. O OCR local sugere data, horário e NSR para revisão.
+- Detecção de possíveis duplicidades e comparação de horários. É possível aceitar a diferença, corrigir o registro ou arquivar o comprovante.
+- Biblioteca em grade e lista com fotografias originais, exportação individual e seleção múltipla em ZIP.
+
+### Assistência por localização
+
+- Consulta opcional com local de trabalho e raio configuráveis. A tela indica distância e precisão. O usuário escolhe se deseja associar proximidade ou coordenadas ao registro.
+
+### Notificações
+
+- Lembretes de entrada e saída, avisos de tolerância e pendências e lembretes de conferência semanal e mensal. O plano segue a programação e é recalculado após a sincronização dos registros.
+
+### Relatórios e armazenamento
+
+- Painel de estatísticas, exportação CSV e relatório personalizado em PDF pela impressão do navegador.
+- Jornadas e imagens no IndexedDB, com backup JSON ou ZIP com fotografias e leitura de backups anteriores. O uso básico funciona offline e o OCR fica disponível após a preparação dos recursos.
+
+### Melhorias gerais
+
+- Refinamentos nos temas claro e escuro, em acessibilidade e na experiência móvel. Atualização das ferramentas de desenvolvimento do Cloudflare.
+
 ## 1.8.0
 
 - Novo ícone do Jour com o enquadramento Retrato da foto Cat_Working, incluindo versões para a tela inicial, o navegador e as notificações.

@@ -1,8 +1,10 @@
 {
   "name": "jour",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/prepare-ocr.mjs",
+    "prebuild": "node scripts/prepare-ocr.mjs",
     "dev": "next dev --webpack",
     "build": "next build --webpack && node scripts/build-offline.mjs",
     "preview": "node scripts/preview.mjs",
@@ -19,20 +21,24 @@
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "fflate": "0.8.3",
     "next": "16.4.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "web-push": "3.6.7"
+    "tesseract.js": "7.0.0",
+    "web-push": "3.6.7",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261104.1",
+    "@cloudflare/workers-types": "5.20261202.1",
     "@tailwindcss/postcss": "4.3.4",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "tailwindcss": "4.3.4",
     "typescript": "^5.9.0",
-    "wrangler": "4.158.0"
+    "wrangler": "4.171.0"
   },
   "type": "module"
 }

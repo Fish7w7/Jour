@@ -1,9 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import appPackage from "../package.json";
 import "./globals.css";
+import "./calendar.css";
+import "./time.css";
 
 export const metadata: Metadata = {
   title: "Jour",
   applicationName: "Jour",
+  other: { "jour-version": appPackage.version },
   description: "Consulte a agenda de aprendizagem, as atividades e suas próximas datas.",
   manifest: "/manifest.webmanifest",
   icons: {

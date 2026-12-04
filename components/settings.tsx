@@ -16,6 +16,8 @@ export type Release = { title: string; notes: string[] };
 type IconName = ComponentProps<typeof Icon>["name"];
 const version = appPackage.version;
 const pages = {
+  tracking:{title:"Ponto pessoal",icon:"flag",tint:"blue"},
+  calendar: { title: "Calendário", icon: "calendar", tint: "purple" },
   appearance: { title: "Aparência", icon: "appearance", tint: "blue" },
   notifications: { title: "Notificações", icon: "bell", tint: "amber" },
   installation: { title: "Instalação e offline", icon: "phone", tint: "slate" },
@@ -42,10 +44,11 @@ function SettingsRow({ page, detail, onClick }: { page: Page; detail?: string; o
   </button></li>;
 }
 
-export function Settings({ appearance, previewKind, onAppearancePreview, onAppearanceSave, pending, pwa, push, notifications, backup, error, onClose, releases }: {
+export function Settings({ appearance, previewKind, onAppearancePreview, onAppearanceSave, pending, pwa, push, calendar, tracking, notifications, backup, error, onClose, releases }: {
+  tracking:ReactNode;
   appearance: Appearance; previewKind: ScheduleKind; onAppearancePreview: (value?: Appearance) => void;
   onAppearanceSave: (value: Appearance) => Promise<boolean>; pending: boolean;
-  pwa: Pwa; push: Push; notifications: ReactNode; backup: ReactNode; error: string; onClose: () => void; releases: Release[];
+  pwa: Pwa; push: Push; calendar: ReactNode; notifications: ReactNode; backup: ReactNode; error: string; onClose: () => void; releases: Release[];
 }) {
   const [page, setPage] = useState<Page>();
   const [lastPage, setLastPage] = useState<Page>();
@@ -63,6 +66,8 @@ export function Settings({ appearance, previewKind, onAppearancePreview, onAppea
           <h3 id="settings-preferences" className="settings-caption">Preferências</h3>
           <ul className="settings-card">
             <SettingsRow page="appearance" detail={themes[appearance.theme]} onClick={() => open("appearance")} />
+            <SettingsRow page="calendar" onClick={() => open("calendar")} />
+            <SettingsRow page="tracking" onClick={()=>open("tracking")}/>
             <SettingsRow page="notifications" detail={notificationSummary(push)} onClick={() => open("notifications")} />
           </ul>
         </section>
@@ -78,6 +83,8 @@ export function Settings({ appearance, previewKind, onAppearancePreview, onAppea
       </>}
       {page === "appearance" && <AppearanceSettings appearance={appearance} kind={previewKind}
         onPreview={onAppearancePreview} onSave={onAppearanceSave} pending={pending} />}
+      {page === "tracking" && tracking}
+      {page === "calendar" && calendar}
       {page === "notifications" && notifications}
       {page === "installation" && <Installation pwa={pwa} pending={pending} />}
       {page === "backup" && backup}

@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
+import { emptyTracker } from "../lib/time-model.ts";
 import { pushPlan } from "../lib/notifications.ts";
 import { defaultPreferences } from "../lib/schedule.ts";
 
@@ -238,6 +239,22 @@ try {
   const sentToSenac = await delivered("departure-senac");
   assert.equal(sentToSenac.length, 1);
   assert.equal(verifyEnvelope(sentToSenac[0], "departure:2026-11-06").title, "Hora de sair — Senac");
+  const tracking=structuredClone(emptyTracker);
+  tracking.config.enabled=true;
+  const timePlan=pushPlan({...defaultPreferences,tracking});
+  Object.values(timePlan.settings).forEach(setting=>{setting.enabled=false;});
+  const practice="2026-12-03";
+  await status(api("PUT",22,at(practice,"15:50"),profile("time-tracking",timePlan)),204);
+  await tick(at(practice,"15:55"));
+  const entryAlert=await delivered("time-tracking");
+  assert.equal(entryAlert.length,1);
+  verifyEnvelope(entryAlert[0],"ponto:"+practice+":entryOpen");
+  timePlan.tracking.done[practice]=3;
+  await status(api("PUT",22,at(practice,"16:00"),profile("time-tracking",timePlan,2)),204);
+  await tick(at(practice,"19:55"));
+  assert.equal((await delivered("time-tracking")).length,1);
+  assert(!(await state()).jobs.some(job=>job.pending && job.occurrence==="ponto:2026-12-04:entryOpen"));
+  console.log("Ponto pessoal: entrega local, cancelamento após registro e dia de Senac OK.");
   console.log("Wrangler local: assets, API, D1, VAPID/aes128gcm, cron, retries, deduplicação, revogação, atualização da agenda e Hora de sair OK.");
 } catch (error) {
   console.error(logs);

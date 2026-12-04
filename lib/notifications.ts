@@ -1,6 +1,8 @@
 import { addDays, annualDate, monday, saoPauloToday, shortDate, week } from "./dates.ts";
 import { eventHours, kinds, scheduleByDate, upcomingDates, type Preferences, type ScheduleDay, type ScheduleKind } from "./schedule.ts";
 
+import { timeAlerts, timePlan, type TimePlan } from "./time-alerts.ts";
+
 export type TimedReminder = { enabled: boolean; time: string };
 export type DepartureReminder = { enabled: boolean; hospital?: string; senac?: string };
 export type NotificationSettings = {
@@ -25,23 +27,30 @@ export const object = (value: unknown): value is Record<string, unknown> => valu
 type Activity = Pick<ScheduleDay, "kind" | "startTime" | "endTime">;
 export type PushPlan = {
   settings: NotificationSettings;
+  tracking?: TimePlan;
   birthdays: { id: string; month: number; day: number; time: string }[];
   dates: { title: string; time: string }[];
   overrides: Record<string, Activity>;
+  reminders?: { id: string; date: string; time: string }[];
 };
 export type PushMessage = { id: string; title: string; body: string };
 
 export function pushPlan(preferences: Preferences): PushPlan {
   const { departure, ...regularSettings } = preferences.notifications ?? notificationDefaults;
+  const tracking = timePlan(preferences);
+  const reminders = preferences.personalEvents?.flatMap(item => item.type === "reminder" && item.startTime
+    ? [{ id: item.id, date: item.date, time: item.startTime }] : []);
   return {
     settings: departure?.enabled && (departure.hospital || departure.senac)
       ? { ...regularSettings, departure }
       : regularSettings,
+    ...(tracking && {tracking}),
+    ...(reminders?.length && { reminders }),
     birthdays: preferences.birthdays.filter((item) => item.reminder).map(({ id, month, day, reminderTime }) =>
       ({ id, month, day, time: reminderTime ?? personalReminderTime })),
     dates: Object.entries(preferences.dates).filter(([, item]) => item.reminder).map(([title, item]) =>
       ({ title, time: item.reminderTime ?? personalReminderTime })),
-    overrides: Object.values(regularSettings).some(({ enabled }) => enabled)
+    overrides: (tracking || Object.values(regularSettings).some(({ enabled }) => enabled))
       ? Object.fromEntries(Object.entries(preferences.overrides).map(([date, { kind, startTime, endTime }]) => [date, { kind, startTime, endTime }]))
       : {},
   };
@@ -117,6 +126,7 @@ export function plannedNotifications(plan: PushPlan, day: string, includesTime: 
     if (!event) return;
     add(time, type + ":" + date, title, `${kinds[event.kind].label} · ${event.title} · ${eventHours(event)}`);
   }
+  if (plan.tracking) for (const alert of timeAlerts(plan.tracking,day,plan.overrides)) add(alert.time,alert.id,alert.title,"Consulte seu Controle de Ponto Pessoal no Jour.");
   const tomorrow = addDays(day, 1);
   if (settings.tomorrow.enabled) work(tomorrow, settings.tomorrow.time, "tomorrow", "Compromisso de amanhã");
   if (settings.today.enabled) work(day, settings.today.time, "today", "Compromisso de hoje");
@@ -159,6 +169,9 @@ export function plannedNotifications(plan: PushPlan, day: string, includesTime: 
       lines.length ? lines.join("\n") : "A agenda da próxima semana está livre de compromissos.");
   }
   const year = Number(day.slice(0, 4));
+  for (const reminder of plan.reminders ?? []) {
+    if (reminder.date === day) add(reminder.time, `personal:${reminder.id}:${day}`, "Lembrete pessoal", "Abra o Jour para consultar seu lembrete.");
+  }
   for (const birthday of plan.birthdays) {
     if (annualDate(year, birthday.month, birthday.day) === day) {
       add(birthday.time, `birthday:${birthday.id}:${day}`, "Aniversário hoje", "Abra o Jour para ver seus aniversários.");

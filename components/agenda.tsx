@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { resolveAppearance, type Appearance } from "../lib/appearance";
-import { addDays, annualDate, capitalize, formatDate, monthGrid, moveMonth, saoPauloToday, week } from "../lib/dates";
+import { annualDate, capitalize, formatDate, saoPauloToday, week } from "../lib/dates";
 import { notificationDefaults } from "../lib/notifications";
 import { agendaDay, defaultDatePreference, defaultPreferences, nextCommitment, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
 import { readPreferences, savePreferences } from "../lib/storage";
@@ -13,7 +13,13 @@ import { DatesView } from "./dates-view";
 import { Icon } from "./icon";
 import { InstallGuide, InstallInvite } from "./install-guide";
 import { NotificationPanel } from "./notification-settings";
-import { CalendarGrid, CalendarPeriodForm, DaySummary, WeeklyAgenda } from "./calendar-views";
+import { CalendarScreen } from "./calendar-screen";
+import { TimeScreen,TimeToday } from "./time-screen";
+import { TimeSettings } from "./time-settings";
+import { emptyTracker,type WriteTracker } from "../lib/time-model";
+import { mergeBackup } from "../lib/time-files";
+import { CalendarSettings } from "./calendar-settings";
+import { calendarDefaults, type CalendarPreferences } from "../lib/calendar-preferences";
 import { CountSummary, Following, Hero, SectionHeading, WeekStrip } from "./schedule-views";
 import { BirthdayForm, DateForm, Details, OverrideForm, Sheet } from "./sheets";
 import { Settings, type Release } from "./settings";
@@ -21,15 +27,15 @@ import { Settings, type Release } from "./settings";
 const tabs = [
   { id: "today", name: "Hoje" },
   { id: "calendar", name: "Calendário" },
+  { id: "tracking", name: "Ponto" },
   { id: "dates", name: "Datas" },
 ] as const;
 type Tab = typeof tabs[number]["id"];
 type Overlay =
   | { kind: "settings" }
   | { kind: "install" }
-  | { kind: "calendar-period" }
   | { kind: "details" | "override"; date: string }
-  | { kind: "birthday"; birthday?: Birthday }
+  | { kind: "birthday"; birthday?: Birthday; date?: string }
   | { kind: "important"; title: string; date: string };
 
 export function Agenda({ initialToday, releases }: { initialToday: string; releases: Release[] }) {
@@ -37,7 +43,8 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
   const [tab, setTab] = useState<Tab>("today");
   const [weekDate, setWeekDate] = useState<string>();
   const [calendarDate, setCalendarDate] = useState<string>();
-  const [mode, setMode] = useState<"month" | "week">("month");
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const [trackingDate,setTrackingDate]=useState<string>();
   const [overlay, setOverlay] = useState<Overlay>();
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [appearancePreview, setAppearancePreview] = useState<Appearance>();
@@ -92,17 +99,19 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     document.documentElement.dataset.accent = accent;
   }, [accent]);
 
-  async function persist(update: (current: Preferences) => Preferences, close = true) {
+  async function persist(update: (current: Preferences) => Preferences, close = true, photos:Record<string,Blob>={}) {
     if (!ready || savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     setStorageError("");
     try {
-      setPreferences(await savePreferences(update, defaultPreferences));
+      const saved=await savePreferences(update, defaultPreferences,photos);
+      setPreferences(saved);
+      if(tab==="tracking"&&!saved.tracking?.config.enabled)setTab("today");
       if (close) setOverlay(undefined);
       return true;
-    } catch {
-      setStorageError("O navegador não conseguiu salvar a alteração. Tente novamente.");
+    } catch (e) {
+      setStorageError(e instanceof Error && !(e instanceof DOMException)?e.message:"Não foi possível salvar. Confira o espaço disponível e tente novamente.");
       return false;
     } finally {
       savingRef.current = false;
@@ -110,16 +119,34 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     }
   }
 
+  async function saveCalendar(patch: Partial<CalendarPreferences>) {
+    if (!ready) return false;
+    // Each transaction merges its own changes with the latest committed preferences.
+    try {
+      const stored = await savePreferences(current => ({
+        ...current, calendar: { ...(current.calendar ?? calendarDefaults), ...patch },
+      }), defaultPreferences);
+      setPreferences(stored);
+      setStorageError("");
+      return true;
+    } catch {
+      setStorageError("Não foi possível salvar as preferências do calendário.");
+      return false;
+    }
+  }
+
   function navigate(target: Tab) {
     if (target === "today") setWeekDate(undefined);
-    if (target === "calendar" && tab !== "calendar") {
-      setCalendarDate(undefined);
-      setMode("month");
-    }
     setTab(target);
     mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
   }
 
+  const writeTracker:WriteTracker=(update,photos)=>persist(current=>{
+    if(JSON.stringify(current.overrides)!==JSON.stringify(preferences.overrides))throw Error("A programação mudou. Recarregue antes de registrar.");
+    if(current.tracking?.config.enabled!==preferences.tracking?.config.enabled)throw Error("O módulo mudou em outra aba. Recarregue antes de salvar.");
+    return {...current,tracking:update(current.tracking??emptyTracker)};
+  },false,photos);
+  function openTracking(date:string){setTrackingDate(date);navigate("tracking");}
   function openDetails(date: string) {
     setOverlay({ kind: "details", date });
   }
@@ -142,8 +169,6 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     birthdaysOn(selectedWeek).length > 0 || extraDatesOn(selectedWeek).length > 0
   );
   const isOtherDay = tab === "today" && selectedWeek !== today;
-  const selectedCalendar = calendarDate ?? today;
-  const calendarDays = tab !== "calendar" ? [] : mode === "month" ? monthGrid(selectedCalendar) : week(selectedCalendar);
   const important = upcomingDates(today);
   const blocked = !ready || saving;
   const closeOverlay = () => { if (!savingRef.current) setOverlay(undefined); };
@@ -152,14 +177,6 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     switch (overlay?.kind) {
       case "install":
         return { title: "Como instalar", content: <InstallGuide pwa={pwa} /> };
-      case "calendar-period":
-        return {
-          title: "Escolher mês e ano",
-          content: <CalendarPeriodForm selected={selectedCalendar} onSelect={(date) => {
-            setCalendarDate(date);
-            closeOverlay();
-          }} />,
-        };
       case "details": {
         const { date } = overlay;
         return {
@@ -186,10 +203,13 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
         const { birthday } = overlay;
         return {
           title: birthday ? "Editar aniversário" : "Novo aniversário",
-          content: <BirthdayForm birthday={birthday} today={today} pending={blocked}
-            onSave={(value) => void persist((current) => ({
-              ...current, birthdays: [...current.birthdays.filter(({ id }) => id !== value.id), value],
-            }))}
+          content: <BirthdayForm birthday={birthday} initialDate={overlay.date} today={today} pending={blocked}
+            onSave={async value => {
+              const saved = await persist(current => ({
+                ...current, birthdays: [...current.birthdays.filter(({ id }) => id !== value.id), value],
+              }));
+              if (saved && overlay.date) setCalendarDate(annualDate(Number(overlay.date.slice(0, 4)), value.month, value.day));
+            }}
             onDelete={() => void persist((current) => ({
               ...current, birthdays: current.birthdays.filter(({ id }) => id !== birthday?.id),
             }))} />,
@@ -225,10 +245,9 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
       </div>
     </header>
     <main className="app-main" id="main" ref={mainRef}>
-      {tab !== "dates" && <div className="page-heading">
+      {tab === "today" && <div className="page-heading">
         <div className={isOtherDay ? "selected-day-heading" : undefined}>
-          <p className="eyebrow">{tab === "today" ? formatDate(selectedWeek, { weekday: "long", day: "numeric", month: "long" })
-            : "Programação da turma"}</p>
+          <p className="eyebrow">{formatDate(selectedWeek, { weekday: "long", day: "numeric", month: "long" })}</p>
           {isOtherDay && <button type="button" className="text-button" onClick={() => setWeekDate(undefined)}>
             Voltar para hoje
           </button>}
@@ -264,46 +283,52 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
             onDismiss={pwa.dismissInstallInvite} />}
         </div>
         <div className="stack">
+          <TimeToday p={preferences} date={selectedWeek} open={()=>openTracking(selectedWeek)}/>
           <Following entry={nextCommitment(selectedWeek, preferences.overrides)} onOpen={openDetails} />
           <CountSummary today={today} next={important[0]} onDates={() => navigate("dates")} />
         </div>
       </div>}
-      {tab === "calendar" && <div className="calendar-layout" data-mode={mode}>
-        <CalendarGrid dates={calendarDays}
-          today={today} selected={selectedCalendar} mode={mode} lookup={lookup}
-          hasPersonal={(date) => birthdaysOn(date).length > 0 || extraDatesOn(date).length > 0}
-          onSelect={setCalendarDate}
-          onMove={(step) => setCalendarDate((date) => mode === "month" ? moveMonth(date ?? today, step) : addDays(date ?? today, step * 7))}
-          onMode={setMode}
-          onPeriod={() => setOverlay({ kind: "calendar-period" })}
-          onToday={() => setCalendarDate(undefined)} />
-        {mode === "month" ? <DaySummary entry={lookup(selectedCalendar)} isToday={selectedCalendar === today}
-          {...getDayDates(selectedCalendar)} onDetails={() => openDetails(selectedCalendar)} /> :
-        <WeeklyAgenda dates={calendarDays} lookup={lookup} getDayDates={getDayDates}
-          selected={selectedCalendar} onOpen={(date) => {
-            setCalendarDate(date);
-            openDetails(date);
-          }} />}
-      </div>}
+      {tab === "calendar" && <CalendarScreen key={[calendarRevision, preferences.calendar?.defaultView ?? "month", preferences.calendar?.rememberView ?? false, preferences.calendar?.rememberFilters ?? true].join("-")} today={today} preferences={preferences} pending={blocked} saving={saving}
+        selected={calendarDate ?? today} onSelect={date => setCalendarDate(date === today ? undefined : date)} error={storageError}
+        onWrite={update => persist(update, false)} onSettings={patch => void saveCalendar(patch)}
+        onTracking={openTracking}
+        onBirthday={date => setOverlay({ kind: "birthday", date })}
+        onAdjust={date => setOverlay({ kind: "override", date })} onLegacyEdit={item => {
+          if (item.source === "birthday") {
+            const birthday = preferences.birthdays.find(value => value.id === item.sourceId);
+            if (birthday) setOverlay({ kind: "birthday", birthday });
+          } else if (item.source === "important") setOverlay({ kind: "important", date: item.date, title: item.title });
+          else setOverlay({ kind: "override", date: item.date });
+        }} />}
+      {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
       {tab === "dates" && <DatesView today={today} important={important} preferences={preferences}
         onDate={(item) => setOverlay({ kind: "important", ...item })} onBirthday={(birthday) => setOverlay({ kind: "birthday", birthday })} />}
     </main>
     <nav className="tab-dock" aria-label="Navegação principal">
-      <div className="tab-bar">
-        {tabs.map(({ id, name }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined}
-          onClick={() => navigate(id)}><Icon name={id} size={23} /><span>{name}</span></button>)}
+      <div className="tab-bar" data-ponto={!!preferences.tracking?.config.enabled}>
+        {tabs.filter(t=>t.id!=="tracking"||preferences.tracking?.config.enabled).map(({ id, name }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined}
+          onClick={() => navigate(id)}><Icon name={id==="tracking"?"punch":id} size={23} /><span>{name}</span></button>)}
       </div>
     </nav>
     {overlay?.kind === "settings" ? <Settings appearance={appearance} previewKind={heroEntry.event.kind}
       onAppearancePreview={setAppearancePreview} pending={blocked || push.busy} pwa={pwa} push={push} releases={releases}
       error={storageError} onClose={closeOverlay}
       onAppearanceSave={(value) => persist((current) => ({ ...current, ...value }), false)}
+      tracking={<TimeSettings t={preferences.tracking??emptyTracker} write={writeTracker} pending={blocked}/>}
+      calendar={<CalendarSettings value={preferences.calendar ?? calendarDefaults} pending={blocked} onSave={saveCalendar} />}
       notifications={<NotificationPanel push={push} online={pwa.online} pending={blocked} settings={preferences.notifications}
         onSave={(updates) => void persist((current) => ({
           ...current, notifications: { ...(current.notifications ?? notificationDefaults), ...updates },
         }), false)} />}
       backup={<BackupPanel today={today} preferences={preferences} pending={blocked}
-        onImport={(imported) => persist(() => imported, false)} />} /> : sheet && <Sheet title={capitalize(sheet.title)}
+        onImport={async (imported,photos,merge) => {
+          const success = await persist(current=>{
+            if(JSON.stringify(current)!==JSON.stringify(preferences))throw Error("Os dados mudaram durante a revisão. Reabra o backup antes de restaurar.");
+            return merge?mergeBackup(current,imported):imported;
+          }, false,photos);
+          if (success) setCalendarRevision(current => current + 1);
+          return success;
+        }} />} /> : sheet && <Sheet title={capitalize(sheet.title)}
       variant={overlay?.kind === "important" ? "important-date" : undefined} onClose={closeOverlay}>
       {storageError && <p role="alert" className="storage-alert">{storageError}</p>}
       {sheet.content}

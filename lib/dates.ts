@@ -64,8 +64,15 @@ export function monthGrid(date: string) {
   return Array.from({ length: difference(start, end) + 7 }, (_, index) => addDays(start, index));
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
 export function formatDate(date: string, options: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat("pt-BR", { ...options, timeZone: "UTC" }).format(civil(date));
+  const key = JSON.stringify(options);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("pt-BR", { ...options, timeZone: "UTC" });
+    formatters.set(key, formatter);
+  }
+  return formatter.format(civil(date));
 }
 
 export const longDate = (date: string) => formatDate(date, {

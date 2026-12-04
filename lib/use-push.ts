@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultPreferences, type Preferences } from "./schedule";
 import { object, pushPlan } from "./notifications";
 import { readPushSnapshot, setPushDevice, type PushDevice } from "./storage";
@@ -38,6 +38,7 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
   const [message, setMessage] = useState("");
   const queue = useRef(Promise.resolve());
   const actionBusy = useRef(false);
+  const planKey = useMemo(() => JSON.stringify(pushPlan(preferences)), [preferences]);
 
   const enqueue = useCallback((action: () => Promise<void>) => {
     const run = async () => {
@@ -132,7 +133,7 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [enqueue, sync, ready, online, preferences]);
+  }, [enqueue, sync, ready, online, planKey]);
 
   function act(action: () => Promise<void>) {
     if (actionBusy.current) return;

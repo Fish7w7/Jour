@@ -2,6 +2,8 @@ import data from "../data/schedule.json" with { type: "json" };
 import { addDays, dateKey, difference, easter, isCivilDate } from "./dates.ts";
 import type { NotificationSettings } from "./notifications";
 import type { Appearance } from "./appearance";
+import type { CalendarPreferences } from "./calendar-preferences";
+import type { PersonalEvent } from "./calendar";
 
 export type ScheduleKind = "hospital" | "senac" | "holiday" | "free";
 export type ScheduleDay = {
@@ -27,6 +29,9 @@ export type Preferences = Pick<Appearance, "theme"> & Partial<Pick<Appearance, "
   overrides: Record<string, Override>;
   dates: Record<string, DatePreference>;
   notifications?: NotificationSettings;
+  tracking?: import("./time-model").Tracker;
+  calendar?: CalendarPreferences;
+  personalEvents?: PersonalEvent[];
 };
 
 export const defaultPreferences: Preferences = { theme: "auto", birthdays: [], overrides: {}, dates: {} };

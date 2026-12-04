@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 
 const paths = {
+  scan:<><path d="M3 8V4h4m10 0h4v4M3 16v4h4m14-4v4h-4M7 9h10M7 13h10M7 17h6"/></>,
+  punch:<><rect x="4" y="2" width="16" height="20" rx="3"/><circle cx="12" cy="9" r="4"/><path d="M12 6v3l2 1m-6 7h8"/></>,
+  pin:<><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></>,
   today: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-12 5h2m3 0h2"/></>,
   dates: <path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4L2.8 9.7l6.4-.9Z"/>,

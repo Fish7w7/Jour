@@ -2,6 +2,7 @@
 node_modules/
 /.next/
 /out/
+/public/ocr-v1/
 /.turbo/
 /.cache/
 *.tsbuildinfo
