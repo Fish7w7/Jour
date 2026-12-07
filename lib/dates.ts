@@ -112,3 +112,5 @@ export function easter(year: number) {
   const n = h + l - 7 * m + 114;
   return dateKey(year, Math.floor(n / 31), (n % 31) + 1);
 }
+
+export const brDate = (date: string) => date.split("-").reverse().join("/");

@@ -129,3 +129,12 @@ export async function setPushDevice(update: (current: PushDevice | undefined) =>
     transaction.onabort = () => reject(transaction.error);
   });
 }
+
+export function storageMessage(error:unknown){
+  if(error instanceof DOMException){
+    if(error.name==="QuotaExceededError")return "O armazenamento atingiu o limite. Libere espaço e tente salvar novamente.";
+    if(error.name==="AbortError" || error.name==="TransactionInactiveError")return "A gravação foi interrompida. Tente novamente.";
+    if(error.name==="NotAllowedError" || error.name==="SecurityError")return "O navegador bloqueou o armazenamento. Confira as permissões deste site.";
+  } else if(error instanceof Error)return error.message;
+  return "Não foi possível concluir a gravação. Tente novamente.";
+}

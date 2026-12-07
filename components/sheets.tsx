@@ -1,3 +1,4 @@
+import { DisclosureTitle } from "./disclosure-title";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { capitalize, countdown, dateKey, formatDate, longDate, moveMonth } from "../lib/dates";
 import { eventHours, kinds, schedule, validBirthday, type Birthday, type DatePreference, type Override, type ScheduleKind } from "../lib/schedule";
@@ -67,7 +68,7 @@ export function Details({ entry, birthdayNames, extraDates, onEdit }: {
     {event.notes && <div className="day-notes"><h4>Observações</h4><p>{event.notes}</p></div>}
     <button type="button" className="secondary-button" onClick={onEdit}><Icon name="edit" size={18} /> {personal ? "Editar ajuste pessoal" : "Criar ajuste pessoal"}</button>
     <details className="day-source">
-      <summary>Informações da agenda</summary>
+      <DisclosureTitle>Informações da agenda</DisclosureTitle>
       <dl className="detail-list">
         <div><dt>Origem</dt><dd>{personal ? "Ajuste pessoal" : official ? schedule.source : "Fora do período da agenda"}</dd></div>
         {official && <div><dt>{personal ? "Programação oficial" : "Descrição original"}</dt><dd>{personal ? official.title : official.original}</dd></div>}

@@ -78,8 +78,6 @@
 .cal-summary > summary, .cal-color-settings > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: .45rem; padding: .6rem .85rem; font-size: .9rem; font-weight: 650; }
 .cal-summary summary::-webkit-details-marker, .cal-color-settings summary::-webkit-details-marker { display: none; }
 .cal-summary summary svg { color: var(--accent); }
-.cal-summary summary svg:last-child { margin-inline-start: auto; }
-.cal-summary[open] summary svg:last-child { transform: rotate(90deg); }
 .cal-summary > div { padding: 0 .85rem .75rem; }
 .cal-summary p { font-size: .78rem; color: var(--muted); padding-bottom: .4rem; }
 .cal-summary dl > div { display: flex; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--line); padding: .3rem 0; font-size: .85rem; }
@@ -94,8 +92,6 @@
 .cal-preview { width: 2.8rem; height: 2.8rem; }
 .cal-preview b { font-size: .95rem; }
 .cal-color-settings > summary { justify-content: space-between; }
-.cal-color-settings > summary::after { content: "+"; color: var(--accent); }
-.cal-color-settings[open] > summary::after { content: "−"; }
 .cal-color-settings label { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); align-items: center; padding: .3rem .7rem; }
 .cal-color-settings label:last-child { padding-bottom: .7rem; }
 .cal-dot { display: inline-block; margin-inline-end: .4rem; width: .55rem; height: .55rem; }

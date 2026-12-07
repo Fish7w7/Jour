@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { DisclosureTitle } from "./disclosure-title";
+import { JourneyHistory } from "./journey-history";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { Sheet } from "./sheets";
-import type { Worker } from "tesseract.js";
-import { isCivilDate, monday, saoPauloToday } from "../lib/dates";
-import { parseSlip, duplicates, suggestSide, fingerprint } from "../lib/receipts";
-import { imageDefaults, openOCR, processedImage } from "../lib/slip-image";
+import { ReadingFields, useProofReader } from "./proof-reading";
+import { uniqueValue } from "../lib/slip-ocr";
+import { brDate, isCivilDate, longDate, monday, saoPauloToday } from "../lib/dates";
+import { editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
+import { imageDefaults, processedImage } from "../lib/slip-image";
 import { readPhoto } from "../lib/storage";
 import { archive, download, photoName } from "../lib/time-files";
 import { discrepancy, changeDay, journey, practical, punctual, record, minutes } from "../lib/time-tracking";
@@ -22,29 +25,45 @@ function Photo({ blob, alt, zoom = false }: { blob?: Blob; alt: string; zoom?: b
     setUrl(u);
     return () => URL.revokeObjectURL(u);
   }, [blob]);
-  return url ? (
-    <>
-      <img className="slip-photo" src={url} alt={alt} />
-      {zoom && (
-        <a className="time-photo-zoom" href={url} target="_blank" rel="noopener noreferrer">
-          Ampliar fotografia
-        </a>
-      )}
-    </>
-  ) : null;
+  if (!url) return null;
+  const image = <img className="slip-photo" src={url} alt={alt} />;
+  return zoom ? (
+    <a
+      className="original-photo"
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Ampliar fotografia original em nova aba"
+    >
+      {image}
+      <span>
+        <Icon name="plus" size={16} />
+      </span>
+    </a>
+  ) : (
+    image
+  );
 }
-function StoredPhoto({ r }: { r: Receipt }) {
+function StoredPhoto({ r, actions }: { r: Receipt; actions?: React.ReactNode }) {
   const [blob, setBlob] = useState<Blob>();
+  const [loading, setLoading] = useState(r.photo);
   useEffect(() => {
     let live = true;
     setBlob(undefined);
+    setLoading(r.photo);
     if (r.photo)
       void readPhoto(r.id)
         .then((v) => {
-          if (live) setBlob(v);
+          if (live) {
+            setBlob(v);
+            setLoading(false);
+          }
         })
         .catch(() => {
-          if (live) setBlob(undefined);
+          if (live) {
+            setBlob(undefined);
+            setLoading(false);
+          }
         });
     return () => {
       live = false;
@@ -53,21 +72,57 @@ function StoredPhoto({ r }: { r: Receipt }) {
   return (
     <>
       <Photo blob={blob} zoom alt="Comprovante original" />
-      {blob ? (
-        <button className="text-button" onClick={() => download(blob, photoName(r))}>
-          Exportar imagem
-        </button>
-      ) : (
-        <p>Fotografia indisponível neste dispositivo.</p>
-      )}
+      {!blob && <p>{loading ? "Carregando fotografia…" : "Fotografia indisponível neste dispositivo."}</p>}
+      <div className="proof-tools">
+        {blob && (
+          <button className="text-button proof-tool" onClick={() => download(blob, photoName(r))}>
+            <Icon name="download" size={18} /> Exportar
+          </button>
+        )}
+        {actions}
+      </div>
     </>
   );
 }
 const mimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
-export function Scanner({ p, write, today }: { p: Preferences; write: WriteTracker; today: string }) {
+type BatchItem = {
+  processed?: boolean;
+  saved?: string;
+  duplicate?: boolean;
+  failed?: boolean;
+  problem?: "leitura" | "gravação";
+  ignored?: boolean;
+  updated?: string;
+};
+type ScannerProps = {
+  p: Preferences;
+  write: WriteTracker;
+  today: string;
+  scanGuard: React.RefObject<(() => boolean) | null>;
+  onFinish: () => void;
+  onDay: (d: string) => void;
+  onLibrary: (ids?: string[], open?: string) => void;
+};
+export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary }: ScannerProps) {
+  const [finished, setFinished] = useState(false);
+  const [hint, setHint] = useState<{ date: string; side: Side }>();
+  const reader = useProofReader();
+  const { busy, stage, percent, cancel, reading } = reader;
+  const [wasCancelled, setWasCancelled] = useState(false);
+  const finishHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (finished) {
+      finishHeading.current?.focus({ preventScroll: true });
+      document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [finished]);
   const [queue, setQueue] = useState<File[]>([]),
     [index, setIndex] = useState(0),
-    file = queue[index];
+    file = finished ? undefined : queue[index];
+  const initialOptions = useEffectEvent(() => ({
+    ...imageDefaults,
+    gray: p.tracking?.config.grayscale ?? true,
+  }));
   const [opts, setOpts] = useState({ ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
   const [preview, setPreview] = useState<Blob>(),
     [original, setOriginal] = useState(false),
@@ -76,77 +131,100 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
     [time, setTime] = useState(""),
     [nsr, setNsr] = useState(""),
     [side, setSide] = useState<Side | "">("");
-  const [recognized, setRecognized] = useState<{ date?: string; time?: string; confidence?:number }>({});
+  const recognized = {
+    date: (reading && uniqueValue(reading, "date")) || undefined,
+    time: (reading && uniqueValue(reading, "time")) || undefined,
+    nsr: (reading && uniqueValue(reading, "nsr")) || undefined,
+  };
   const [personalTime, setPersonalTime] = useState("");
   const [decision, setDecision] = useState("archive"),
     [reason, setReason] = useState(""),
     [dup, setDup] = useState(""),
     [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false),
-    [saving, setSaving] = useState(false),
-    [percent, setPercent] = useState(0);
-  const worker = useRef<Worker | undefined>(undefined),
-    generation = useRef(0),
+  const [saving, setSaving] = useState(false),
     saveLock = useRef(false);
   const [review, setReview] = useState(false),
-    [stage, setStage] = useState("Preparando leitor"),
-    [batch, setBatch] = useState<
-      Record<number, { processed?: boolean; reviewed?: boolean; duplicate?: boolean; failed?: boolean }>
-    >({});
+    [batch, setBatch] = useState<Record<number, BatchItem>>({});
+  const [draftCrop, setDraftCrop] = useState<{ left: number; right: number; top: number; bottom: number }>();
+  const boxShown = draftCrop ?? opts;
+  const previewJobs = useRef(Promise.resolve());
   const counts = Object.values(batch),
     cropStart = useRef<{ x: number; y: number } | null>(null);
-  function cancel() {
-    generation.current++;
-    void worker.current?.terminate();
-    worker.current = undefined;
-    setBusy(false);
-  }
-  useEffect(
-    () => () => {
-      generation.current++;
-      void worker.current?.terminate();
-    },
-    [],
-  );
+  useEffect(() => {
+    if (!file) return;
+    const guard = () =>
+      !saveLock.current &&
+      window.confirm(
+        "Descartar a revisão e as imagens restantes? Os comprovantes já salvos continuam na biblioteca.",
+      );
+    const unload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    scanGuard.current = guard;
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      scanGuard.current = null;
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [file, scanGuard]);
   useEffect(() => {
     let live = true;
     setPreview(undefined);
-    if (file)
-      void processedImage(file, opts)
-        .then((blob) => {
+    const timer = window.setTimeout(() => {
+      if (!file || !live) return;
+      previewJobs.current = previewJobs.current.then(async () => {
+        if (!live) return;
+        try {
+          const blob = await processedImage(file, opts);
           if (live) setPreview(blob);
-        })
-        .catch(() => {
-          if (live) setMsg("Imagem ilegível. Tente outra fotografia ou ajuste o recorte.");
-        });
+        } catch {
+          if (live) {
+            setMsg("Não foi possível preparar a imagem. Confira as margens ou preencha manualmente.");
+            setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
+          }
+        }
+      });
+    }, 80);
     return () => {
+      window.clearTimeout(timer);
       live = false;
     };
-  }, [file, opts]);
+  }, [file, opts, index]);
   useEffect(() => {
     setReview(false);
-    setDate("");
+    setOriginal(false);
+    setDate(hint?.date ?? "");
     setTime("");
-    setSide("");
+    setSide(hint?.side ?? "");
+    reader.clear();
     setNsr("");
     setReason("");
     setDup("");
     setDecision("archive");
-    setRecognized({});
     setPersonalTime("");
     setHash("");
-    setOpts({ ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
+    setOpts(initialOptions());
     let live = true;
     if (file)
-      void fingerprint(file).then((h) => {
-        if (live) setHash(h);
-      });
+      void fingerprint(file)
+        .then((h) => {
+          if (live) setHash(h);
+        })
+        .catch(() => {
+          if (live) {
+            setMsg("Falha ao identificar a imagem. Tente importá-la novamente.");
+            setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
+          }
+        });
     return () => {
       live = false;
     };
-  }, [file, p.tracking?.config.grayscale]);
+  }, [file, index, hint]);
+  useEffect(() => {
+    if (file) document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
+  }, [file, index]);
   function load(files: FileList | null) {
-    setOriginal(false);
     if (!files?.length) return;
     const list = Array.from(files);
     if (
@@ -156,6 +234,7 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
       return;
     }
     cancel();
+    setWasCancelled(false);
     setBatch({});
     setQueue(list);
     setIndex(0);
@@ -167,89 +246,75 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
   const matches = duplicates(Object.values(t.receipts), hash, date, time, nsr),
     existing = side ? j[side] : undefined;
   async function recognize() {
-    if (!preview || busy) return;
-    const token = ++generation.current;
-    setBusy(true);
-    setPercent(0);
+    if (!file || !preview || busy) return;
     setMsg("");
     try {
-      const w =
-        worker.current ??
-        (await openOCR((n, status) => {
-          setPercent(n);
-          setStage(
-            status === "recognizing text"
-              ? "Lendo caracteres"
-              : status === "loading language traineddata"
-                ? "Carregando idioma"
-                : "Preparando leitor",
-          );
-        }));
-      if (token !== generation.current) {
-        await w.terminate();
-        return;
-      }
-      worker.current = w;
-      const result = await w.recognize(preview);
-      if (token !== generation.current) return;
-      let fields = parseSlip(result.data.text);
-      if (!fields.date || !fields.time) {
-        await w.setParameters({ tessedit_char_whitelist: "0123456789:/.- " });
-        try {
-          const numeric = await w.recognize(preview, { rotateAuto: true }),
-            fallback = parseSlip(numeric.data.text);
-          fields = { ...fields, date: fields.date || fallback.date, time: fields.time || fallback.time };
-        } finally {
-          if (token === generation.current) await w.setParameters({ tessedit_char_whitelist: "" });
-        }
-      }
-      if (token !== generation.current) return;
+      const result = await reader.run(file, opts);
+      if (!result) return;
+      const fields = {
+        date: uniqueValue(result, "date"),
+        time: uniqueValue(result, "time"),
+        nsr: uniqueValue(result, "nsr"),
+      };
       setReview(true);
       setBatch((prev) => ({
         ...prev,
         [index]: {
           ...prev[index],
           processed: true,
-          failed: !fields.date || !fields.time,
+          failed: false,
           duplicate:
             duplicates(Object.values(t.receipts), hash, fields.date, fields.time, fields.nsr).length > 0,
         },
       }));
-      setRecognized({ date: fields.date || undefined, time: fields.time || undefined,confidence:Number.isFinite(result.data.confidence)?result.data.confidence:undefined });
       setDate(fields.date);
       setTime(fields.time);
       setNsr(fields.nsr);
       const suggested = fields.date ? suggestSide(fields.time, journey(fields.date, p)) : "";
-      setSide(suggested);
+      setSide(suggested || (hint?.date === fields.date ? hint.side : ""));
       setDecision(
         fields.date && practical(fields.date, p.overrides) && suggested && !journey(fields.date, p)[suggested]
           ? "use"
           : "archive",
       );
       setMsg(
-        fields.date && fields.time
-          ? "Leitura concluída. Confira a foto e confirme os campos."
-          : "Leitura parcial. Ajuste o recorte ou preencha os campos legíveis.",
+        result.multiple
+          ? "Recorte um único documento para continuar."
+          : fields.date && fields.time
+            ? "Leitura concluída. Confira a foto e confirme os campos."
+            : "Leitura parcial. Ajuste o recorte ou preencha os campos legíveis.",
       );
     } catch {
-      if (token === generation.current) {
-        setReview(true);
-        setBatch((prev) => ({ ...prev, [index]: { ...prev[index], processed: true, failed: true } }));
-      }
-      if (token === generation.current)
-        setMsg("OCR indisponível. Tente novamente ou revise os campos manualmente.");
-    } finally {
-      if (token === generation.current) setBusy(false);
+      reader.clear();
+      setDate("");
+      setTime("");
+      setNsr("");
+      setSide("");
+      setDecision("archive");
+      setReview(true);
+      setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
+      setMsg("OCR indisponível. Tente novamente ou revise os campos manualmente.");
     }
   }
-  function advance() {
-    if (index + 1 < queue.length) {
-      setIndex(index + 1);
-      return;
-    }
-    cancel();
+  function advance(item: BatchItem, stop = false) {
+    const next = { ...batch, [index]: { ...batch[index], ...item } };
+    const remaining = queue
+      .map((_, i) => i)
+      .filter((i) => i !== index && !next[i]?.saved && !next[i]?.ignored);
+    if (stop) for (const i of remaining) next[i] = { ...next[i], ignored: true };
+    setBatch(next);
+    if (busy || stop || !remaining.length) cancel();
+    if (stop) setWasCancelled(true);
+    if (!stop && remaining.length) setIndex(remaining[0]);
+    else setFinished(true);
+  }
+  function reset(nextHint?: typeof hint) {
+    setHint(nextHint);
     setQueue([]);
     setIndex(0);
+    setBatch({});
+    setFinished(false);
+    setMsg("");
   }
   async function save() {
     if (saveLock.current || !file) return;
@@ -267,6 +332,9 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
       return setMsg("Confira o horário pessoal revisado.");
     if (!replace && decision !== "archive" && (!active || !side || !time || date > today))
       return setMsg("Para associar, confirme uma jornada prática já iniciada, o tipo e o horário.");
+    if (reading?.multiple) return setMsg("Recorte um único comprovante e repita a leitura antes de salvar.");
+    if (reading && new Set(reading.values.time.map((r) => r.value)).size > 1 && !time)
+      return setMsg("Confirme o horário da fotografia antes de salvar.");
     if (matches.length && !replace && dup !== "both")
       return setMsg("Escolha como tratar a possível duplicidade.");
     if (
@@ -293,7 +361,8 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
           const actual = duplicates(Object.values(current.receipts), hash, date, time, nsr);
           if (actual.some((r) => !matches.some((m) => m.id === r.id)))
             throw Error("Comprovante semelhante adicionado. Revise a fila.");
-          if (replace && current.receipts[id]?.hash !== replace.hash) throw Error("O comprovante mudou.");
+          if (replace && JSON.stringify(current.receipts[id]) !== JSON.stringify(replace))
+            throw Error("O comprovante mudou.");
           let next = current;
           const link = decision !== "archive" && !!side;
           if (!replace && writesMark && side)
@@ -323,15 +392,16 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
                 date,
                 time: time || undefined,
                 resolution:
-                  link && existing && existing.time !== time
+                  link && (decision === "keep" ? existing?.time : chosen) !== time
                     ? {
-                        personal: decision === "keep" ? existing.time : chosen,
+                        personal: decision === "keep" ? existing!.time : chosen,
                         proof: time,
                         choice: decision === "keep" || chosen !== time ? "accepted" : "corrected",
                       }
                     : undefined,
                 readDate: recognized.date,
                 readTime: recognized.time,
+                readNsr: recognized.nsr || undefined,
                 side: side || undefined,
                 nsr: nsr || undefined,
                 hash,
@@ -366,17 +436,197 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
         { [id]: file },
       );
       if (ok) {
-        setBatch((prev) => ({
-          ...prev,
-          [index]: { ...prev[index], reviewed: true, duplicate: !!matches.length },
-        }));
-        advance();
-        setMsg("Comprovante salvo.");
+        advance({
+          saved: id,
+          failed: false,
+          duplicate: !!matches.length,
+          updated: (replace ? replace.linked : decision !== "archive") ? (replace?.date ?? date) : undefined,
+        });
+        setMsg("Comprovante salvo. Revise a próxima imagem.");
+      } else {
+        setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "gravação" } }));
+        setMsg("A gravação falhou. Tente salvar novamente ou pule esta imagem para reprocessá-la.");
       }
     } finally {
       setSaving(false);
       saveLock.current = false;
     }
+  }
+  if (finished) {
+    const saved = counts.flatMap((item) => (item.saved ? [item.saved] : []));
+    const receipt = queue.length === 1 && saved.length ? t.receipts[saved[0]] : undefined;
+    const linked = receipt && Object.values(t.receipts).filter((r) => r.linked && r.date === receipt.date);
+    const missing = (["entry", "exit"] as const).find((k) => !linked?.some((r) => r.side === k));
+    const errors = queue.map((_, i) => i).filter((i) => batch[i]?.failed && !batch[i]?.saved);
+    const needsReview = saved.filter((id) => {
+      const r = t.receipts[id];
+      return r && (!r.linked || !r.checked || discrepancy(r, journey(r.date, p)) === "Horários divergentes");
+    });
+    const ignored = counts.filter((x) => x.ignored && !x.failed).length;
+    const partial = errors.length > 0 || needsReview.length > 0 || (wasCancelled && saved.length > 0);
+    const problemCount = counts.filter((x) => x.failed || (x.saved && needsReview.includes(x.saved))).length;
+    const title = receipt
+      ? "Comprovante salvo!"
+      : saved.length
+        ? partial
+          ? "Importação parcialmente concluída"
+          : "Importação concluída"
+        : errors.length
+          ? "Nenhum comprovante salvo"
+          : wasCancelled
+            ? "Importação cancelada"
+            : "Imagens ignoradas";
+    return (
+      <section className="time-card completion form-stack">
+        <Icon
+          name={receipt ? "complete" : partial ? "alert" : saved.length ? "complete" : "archive"}
+          size={38}
+          className={
+            receipt || (saved.length && !partial) ? "success-icon" : partial ? "warning-icon" : "muted"
+          }
+        />
+        <h2 ref={finishHeading} tabIndex={-1}>
+          {title}
+        </h2>
+        {receipt ? (
+          <>
+            <p>{longDate(receipt.date)}</p>
+            <strong>
+              {receipt.side ? sides[receipt.side] : "Arquivo"} · {receipt.time ?? "Horário não informado"}
+            </strong>
+            {receipt.side && receipt.time && practical(receipt.date, p.overrides) && (
+              <small>
+                {punctual(
+                  receipt.side,
+                  { time: receipt.time, source: "Comprovante" },
+                  journey(receipt.date, p),
+                )}
+              </small>
+            )}
+            {receipt.linked ? (
+              <>
+                <dl className="time-facts">
+                  {(["entry", "exit"] as const).map((k) => (
+                    <div key={k}>
+                      <dt>{sides[k]}</dt>
+                      <dd>
+                        {linked?.some((r) => r.side === k) ? "Comprovante associado" : "Sem comprovante"}
+                        <small className="personal-mark">
+                          Registro pessoal · {journey(receipt.date, p)[k]?.time ?? "sem horário"}
+                        </small>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {missing && (
+                  <>
+                    <p>
+                      Você pode adicionar o comprovante de {sides[missing].toLowerCase()} agora ou depois.
+                    </p>
+                    <button
+                      className="primary-button"
+                      onClick={() => reset({ date: receipt.date, side: missing })}
+                    >
+                      Digitalizar {sides[missing].toLowerCase()}
+                    </button>
+                  </>
+                )}
+                <button
+                  className={missing ? "secondary-button" : "primary-button"}
+                  onClick={() => onDay(receipt.date)}
+                >
+                  {missing ? "Concluir por enquanto" : "Concluir digitalização"}
+                </button>
+                <button className="text-button" onClick={() => onDay(receipt.date)}>
+                  Abrir jornada
+                </button>
+              </>
+            ) : (
+              <>
+                <p>Arquivado sem associação à jornada.</p>
+                <button className="primary-button" onClick={() => onLibrary(undefined, receipt.id)}>
+                  Revisar associação
+                </button>
+                <button className="secondary-button" onClick={() => onLibrary()}>
+                  Abrir comprovantes
+                </button>
+                <button className="text-button" onClick={onFinish}>
+                  Concluir
+                </button>
+              </>
+            )}
+            <button className="text-button" onClick={() => reset()}>
+              Digitalizar outro comprovante
+            </button>
+          </>
+        ) : (
+          <>
+            <strong className="batch-total">
+              {saved.length} de {queue.length} {queue.length === 1 ? "imagem salva" : "imagens salvas"}
+            </strong>
+            {wasCancelled && <p>Você encerrou a fila. Os itens já salvos estão na biblioteca.</p>}
+            {problemCount > 0 && (
+              <p>
+                {problemCount} {problemCount === 1 ? "item precisa" : "itens precisam"} de atenção.{" "}
+                {errors.length
+                  ? "Tente novamente os itens com erro."
+                  : "Confira as associações na biblioteca."}
+              </p>
+            )}
+            <dl className="time-facts">
+              {[
+                ["Jornadas atualizadas", new Set(counts.flatMap((x) => (x.updated ? [x.updated] : []))).size],
+                ["Imagens ignoradas", ignored],
+                ["Possíveis duplicidades", counts.filter((x) => x.duplicate).length],
+                ["Falhas de leitura", counts.filter((x) => x.failed && x.problem === "leitura").length],
+                ["Falhas de gravação", counts.filter((x) => x.failed && x.problem === "gravação").length],
+                ["Aguardando associação ou revisão", needsReview.length],
+              ]
+                .filter(([, v]) => Number(v) > 0)
+                .map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+            </dl>
+            <button className="primary-button" onClick={onFinish}>
+              Concluir
+            </button>
+            {!!saved.length && (
+              <button className="secondary-button" onClick={() => onLibrary(saved)}>
+                Consultar comprovantes importados
+              </button>
+            )}
+            {!!needsReview.length && (
+              <button className="text-button" onClick={() => onLibrary(needsReview, needsReview[0])}>
+                Resolver pendências
+              </button>
+            )}
+            {!!errors.length && (
+              <button
+                className="secondary-button"
+                onClick={() => {
+                  setBatch((prev) => {
+                    const next = { ...prev };
+                    for (const i of errors) next[i] = { ...next[i], ignored: false };
+                    return next;
+                  });
+                  setIndex(errors[0]);
+                  setFinished(false);
+                  setMsg("");
+                }}
+              >
+                Reprocessar imagens com erro
+              </button>
+            )}
+            <button className="text-button" onClick={() => reset()}>
+              Importar mais imagens
+            </button>
+          </>
+        )}
+      </section>
+    );
   }
   return (
     <section className="time-card form-stack">
@@ -390,11 +640,22 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
       {!file && (
         <>
           <h2>Adicionar comprovantes</h2>
-          <p>Leitura no dispositivo. Conecte-se no primeiro uso para preparar o leitor.</p>
+          <p>
+            Enquadre um comprovante por foto, com o papel plano e luz uniforme. A leitura é feita no
+            dispositivo. Prepare o leitor conectado no primeiro uso.
+          </p>
         </>
       )}
-      {!!counts.length && (
-<dl className="batch-metrics">{[["Processados",counts.filter(x=>x.processed).length],["Revisados",counts.filter(x=>x.reviewed).length],["Duplicidades",counts.filter(x=>x.duplicate).length],["Sem leitura completa",counts.filter(x=>x.failed).length],["A confirmar",file?queue.length-index:0]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      {hint && (
+        <p>
+          Próxima sugestão · {sides[hint.side]} de {longDate(hint.date)}. Confira a data impressa na nova
+          foto.
+        </p>
+      )}
+      {file && queue.length > 1 && (
+        <p role="status">
+          {counts.filter((x) => x.saved).length} salvos de {queue.length} imagens
+        </p>
       )}
       {!file && (
         <>
@@ -426,16 +687,24 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
             Imagem {index + 1} de {queue.length}
           </strong>
           {queue.length > 1 && <progress aria-label="Progresso do lote" value={index} max={queue.length} />}
-          <Photo blob={original ? file : preview} alt={original ? "Foto original" : "Prévia do recorte"} />
+          <Photo
+            zoom={original}
+            blob={original ? file : preview}
+            alt={original ? "Foto original" : "Prévia do recorte"}
+          />
           <button className="text-button" onClick={() => setOriginal(!original)}>
             {original ? "Ver imagem preparada" : "Ver original"}
           </button>
           <details>
-            <summary>Recorte, orientação e contraste</summary>
-            <p>Arraste sobre o original para selecionar a área do comprovante.</p>
+            <DisclosureTitle>Recorte, orientação e contraste</DisclosureTitle>
+            <p>
+              Toque em Ver original para ampliar. Arraste sobre o original para selecionar a área do
+              comprovante.
+            </p>
             <div
               className="crop-original"
               onPointerDown={(e) => {
+                if (busy || saving) return;
                 const box = e.currentTarget.getBoundingClientRect();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 cropStart.current = {
@@ -443,7 +712,25 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
                   y: ((e.clientY - box.top) / box.height) * 100,
                 };
               }}
+              onPointerCancel={() => {
+                cropStart.current = null;
+                setDraftCrop(undefined);
+              }}
+              onPointerMove={(e) => {
+                const a = cropStart.current;
+                if (!a) return;
+                const b = e.currentTarget.getBoundingClientRect(),
+                  x = Math.max(0, Math.min(100, ((e.clientX - b.left) * 100) / b.width)),
+                  y = Math.max(0, Math.min(100, ((e.clientY - b.top) * 100) / b.height));
+                setDraftCrop({
+                  left: Math.min(a.x, x),
+                  right: Math.max(a.x, x),
+                  top: Math.min(a.y, y),
+                  bottom: Math.max(a.y, y),
+                });
+              }}
               onPointerUp={(e) => {
+                setDraftCrop(undefined);
                 const a = cropStart.current;
                 if (!a) return;
                 cropStart.current = null;
@@ -463,14 +750,30 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
               <Photo blob={file} alt="Original para recorte" />
               <i
                 style={{
-                  left: opts.left + "%",
-                  top: opts.top + "%",
-                  width: opts.right - opts.left + "%",
-                  height: opts.bottom - opts.top + "%",
+                  left: boxShown.left + "%",
+                  top: boxShown.top + "%",
+                  width: boxShown.right - boxShown.left + "%",
+                  height: boxShown.bottom - boxShown.top + "%",
                 }}
               />
             </div>
-            <fieldset disabled={busy} className="form-stack">
+            <fieldset disabled={busy || saving} className="form-stack">
+              <button
+                className="text-button"
+                onClick={() =>
+                  setOpts((initial) => ({
+                    ...initial,
+                    left: 0,
+                    right: 100,
+                    top: 0,
+                    bottom: 100,
+                    rotation: 0,
+                    tilt: 0,
+                  }))
+                }
+              >
+                Restaurar enquadramento
+              </button>
               <button
                 className="secondary-button"
                 onClick={() => setOpts({ ...opts, rotation: (opts.rotation + 90) % 360 })}
@@ -483,12 +786,14 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
                   ["right", "Margem direita", 5, 100],
                   ["top", "Margem superior", 0, 95],
                   ["bottom", "Margem inferior", 5, 100],
+                  ["tilt", "Ajuste de inclinação", -12, 12],
                   ["brightness", "Brilho", 50, 180],
                   ["contrast", "Contraste", 60, 220],
                 ] as const
               ).map(([key, label, min, max]) => (
                 <label key={key}>
-                  {label} · {opts[key]}%
+                  {label} · {opts[key]}
+                  {key === "tilt" ? "°" : "%"}
                   <input
                     type="range"
                     min={min}
@@ -513,7 +818,7 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
               Cancelar OCR · {stage} · {percent}%
             </button>
           ) : (
-            <button className="secondary-button" disabled={!preview} onClick={recognize}>
+            <button className="secondary-button" disabled={!preview || saving} onClick={recognize}>
               Reconhecer texto
             </button>
           )}
@@ -523,35 +828,12 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
             </button>
           )}
           <fieldset hidden={!review || busy} className="form-stack" disabled={busy || saving}>
-            <legend>Revisão do comprovante</legend>{recognized.confidence!==undefined&&<small>Confiança geral da leitura inicial · {Math.round(recognized.confidence)}%</small>}
-            <small>
-              {[
-                ["Data", date, recognized.date],
-                ["Hora", time, recognized.time],
-              ]
-                .map(
-                  ([label, v, read]) =>
-                    label +
-                    " " +
-                    (!v ? "não identificada" : v === read ? "reconhecida" : "informada manualmente"),
-                )
-                .join(" · ")}
-              {side
-                ? " · " +
-                  (side === suggestSide(recognized.time ?? "", j) ? "tipo sugerido" : "tipo escolhido")
-                : ""}
-            </small>
-            <div className="form-columns">
-              <label>
-                Data lida
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-              </label>
-              <label>
-                Horário lido
-                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-              </label>
-            </div>
-
+            <legend>Revisão do comprovante</legend>
+            <ReadingFields
+              reading={reading}
+              values={{ date, time, nsr }}
+              onChange={(k, v) => ({ date: setDate, time: setTime, nsr: setNsr })[k](v)}
+            />
             <label>
               Tipo
               <select value={side} onChange={(e) => setSide(e.target.value as Side | "")}>
@@ -598,23 +880,14 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
                 <input type="time" value={personalTime} onChange={(e) => setPersonalTime(e.target.value)} />
               </label>
             )}
-            <details><summary>Identificação do comprovante</summary>            <label>
-              NSR (opcional)
-              <input
-                inputMode="numeric"
-                maxLength={20}
-                value={nsr}
-                onChange={(e) => setNsr(e.target.value)}
-              />
-            </label></details>
             {!!matches.length && (
               <div>
                 <h3>Possível duplicidade</h3>
                 {matches.map((r) => (
                   <details key={r.id}>
-                    <summary>
-                      {r.date} · {r.time} · Ver anterior
-                    </summary>
+                    <DisclosureTitle>
+                      {brDate(r.date)} · {r.time} · Ver anterior
+                    </DisclosureTitle>
                     <StoredPhoto r={r} />
                   </details>
                 ))}
@@ -627,7 +900,7 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
                   <option value="both">Manter ambos com justificativa</option>
                   {matches.map((r) => (
                     <option key={r.id} value={r.id}>
-                      Substituir foto de {r.date} {r.time}
+                      Substituir foto de {brDate(r.date)} {r.time}
                     </option>
                   ))}
                 </select>
@@ -640,17 +913,29 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
             <button className="primary-button" onClick={save}>
               Confirmar e salvar
             </button>
-            <button className="text-button" onClick={advance}>
+          </fieldset>
+          {queue.length > 1 && (
+            <button
+              className="text-button"
+              disabled={saving}
+              onClick={() =>
+                advance({ ignored: true, duplicate: !!matches.length || batch[index]?.duplicate })
+              }
+            >
               Pular imagem
             </button>
-          </fieldset>
+          )}
           <button
             disabled={saving}
             className="text-button"
             onClick={() => {
-              cancel();
-              setQueue([]);
-              setIndex(0);
+              if (!scanGuard.current?.()) return;
+              if (queue.length > 1)
+                advance({ ignored: true, duplicate: !!matches.length || batch[index]?.duplicate }, true);
+              else {
+                cancel();
+                reset();
+              }
             }}
           >
             Cancelar importação
@@ -659,6 +944,199 @@ export function Scanner({ p, write, today }: { p: Preferences; write: WriteTrack
       )}
       {msg && <p role="status">{msg}</p>}
     </section>
+  );
+}
+
+function ReplacePhoto({
+  r,
+  write,
+  setMessage,
+}: {
+  r: Receipt;
+  write: WriteTracker;
+  setMessage: (s: string) => void;
+}) {
+  return (
+    <label className="text-button proof-tool">
+      <Icon name="upload" size={18} /> Substituir
+      <input
+        type="file"
+        accept={mimeTypes.join(",")}
+        className="sr-only"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          if (!mimeTypes.includes(file.type as Receipt["mime"]) || file.size > 20 * 1024 * 1024)
+            return setMessage("Escolha uma imagem JPEG, PNG ou WebP de até 20 MB.");
+          if (!confirm("Substituir a fotografia deste comprovante?")) return;
+          try {
+            const hash = await fingerprint(file);
+            if (
+              await write(
+                (t) => {
+                  if (JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r))
+                    throw Error("O comprovante mudou. Abra-o novamente.");
+                  const reviews = { ...t.reviews };
+                  delete reviews[monday(r.date)];
+                  return {
+                    ...t,
+                    reviews,
+                    receipts: {
+                      ...t.receipts,
+                      [r.id]: {
+                        ...t.receipts[r.id],
+                        hash,
+                        mime: file.type as Receipt["mime"],
+                        size: file.size,
+                        photo: true,
+                        checked: false,
+                      },
+                    },
+                  };
+                },
+                { [r.id]: file },
+              )
+            )
+              setMessage("Fotografia substituída.");
+          } catch {
+            setMessage("Não foi possível ler a imagem.");
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+function ReceiptEditor({ r, p, write }: { r: Receipt; p: Preferences; write: WriteTracker }) {
+  const [msg, message] = useState("");
+  const reader = useProofReader();
+  const previous = { date: r.date, time: r.time ?? "", nsr: r.nsr ?? "" };
+  const [values, setValues] = useState(previous);
+  const [reviewing, setReviewing] = useState(false);
+  const [loading, setLoading] = useState(false);
+  async function reread() {
+    if (reader.busy || loading) return;
+    message("");
+    setLoading(true);
+    try {
+      const blob = await readPhoto(r.id);
+      if (!blob) throw Error();
+      const result = await reader.run(blob, { ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
+      if (!result) return;
+      setReviewing(true);
+      setValues({
+        date: result.values.date.length ? uniqueValue(result, "date") : r.date,
+        time: result.values.time.length ? uniqueValue(result, "time") : (r.time ?? ""),
+        nsr: result.values.nsr.length ? uniqueValue(result, "nsr") : (r.nsr ?? ""),
+      });
+    } catch {
+      message("Não foi possível reler a fotografia. Os dados salvos continuam disponíveis para edição.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <details>
+      <DisclosureTitle>Editar informações</DisclosureTitle>
+      <form
+        className="form-stack"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          if (reader.busy || loading || reader.reading?.multiple) return;
+          const date = values.date,
+            time = values.time || undefined,
+            nsr = values.nsr.trim() || undefined;
+          if (
+            reviewing &&
+            reader.reading &&
+            new Set(reader.reading.values.time.map((v) => v.value)).size > 1 &&
+            !time
+          )
+            return message("Escolha ou informe o horário impresso.");
+          const side = (String(data.get("side")) || undefined) as Side | undefined;
+          if (!isCivilDate(date) || (nsr && !/^\d{1,20}$/.test(nsr)))
+            return message("Confira a data e o NSR.");
+          if (date === r.date && time === r.time && side === r.side && nsr === r.nsr)
+            return message("Os campos já estão salvos.");
+          const unlink = r.linked && (date !== r.date || side !== r.side || !time);
+          const attachment = p.tracking?.days[r.date]?.attachment === r.id && date !== r.date;
+          const similar = duplicates(
+            Object.values(p.tracking?.receipts ?? {}).filter((x) => x.id !== r.id),
+            r.hash,
+            date,
+            time ?? "",
+            nsr ?? "",
+          );
+          const impact =
+            unlink || attachment
+              ? "O comprovante será desassociado. Os horários pessoais serão preservados."
+              : "Os horários pessoais serão preservados.";
+          if (
+            !confirm(
+              "Salvar a correção e reabrir a conferência? " +
+                impact +
+                (similar.length ? " Há outro comprovante semelhante." : ""),
+            )
+          )
+            return;
+          const ok = await write((t) => editReceipt(t, r, { date, time, side, nsr }, reviewing));
+          message(
+            ok ? "Informações corrigidas." : "Não foi possível salvar. Reabra os detalhes e tente novamente.",
+          );
+        }}
+      >
+        {r.photo &&
+          (reader.busy ? (
+            <button type="button" className="secondary-button" onClick={reader.cancel}>
+              Cancelar OCR · {reader.stage} · {reader.percent}%
+            </button>
+          ) : (
+            <button type="button" className="secondary-button" onClick={reread} disabled={loading}>
+              Reler fotografia original
+            </button>
+          ))}
+        {reviewing && (
+          <p>
+            Compare a nova leitura com os valores salvos. A fotografia e os horários pessoais serão
+            preservados.
+          </p>
+        )}
+        <ReadingFields
+          values={values}
+          reading={reader.reading}
+          previous={reviewing ? previous : undefined}
+          onChange={(k, v) => setValues((prev) => ({ ...prev, [k]: v }))}
+        />
+        {reviewing && (
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              setReviewing(false);
+              reader.clear();
+              setValues(previous);
+              message("");
+            }}
+          >
+            Descartar nova leitura
+          </button>
+        )}
+        <label>
+          Tipo de registro
+          <select name="side" defaultValue={r.side ?? ""}>
+            <option value="">Não identificado</option>
+            <option value="entry">Entrada</option>
+            <option value="exit">Saída</option>
+          </select>
+        </label>
+        <button disabled={reader.busy || loading || reader.reading?.multiple} className="secondary-button">
+          Salvar correção
+        </button>
+        {msg && <p role="status">{msg}</p>}
+      </form>
+    </details>
   );
 }
 
@@ -671,54 +1149,6 @@ function ReceiptActions({ r, p, write }: { r: Receipt; p: Preferences; write: Wr
     mark = side ? j[side] : undefined;
   return (
     <div className="form-stack">
-      <label className="secondary-button">
-        Substituir fotografia
-        <input
-          type="file"
-          accept={mimeTypes.join(",")}
-          className="sr-only"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (!file) return;
-            if (!mimeTypes.includes(file.type as Receipt["mime"]) || file.size > 20 * 1024 * 1024)
-              return setMessage("Escolha uma imagem JPEG, PNG ou WebP de até 20 MB.");
-            if (!confirm("Substituir a fotografia deste comprovante?")) return;
-            try {
-              const hash = await fingerprint(file);
-              if (
-                await write(
-                  (t) => {
-                    if (t.receipts[r.id]?.hash !== r.hash)
-                      throw Error("O comprovante mudou. Abra-o novamente.");
-                    const reviews = { ...t.reviews };
-                    delete reviews[monday(r.date)];
-                    return {
-                      ...t,
-                      reviews,
-                      receipts: {
-                        ...t.receipts,
-                        [r.id]: {
-                          ...t.receipts[r.id],
-                          hash,
-                          mime: file.type as Receipt["mime"],
-                          size: file.size,
-                          photo: true,
-                          checked: false,
-                        },
-                      },
-                    };
-                  },
-                  { [r.id]: file },
-                )
-              )
-                setMessage("Fotografia substituída.");
-            } catch {
-              setMessage("Não foi possível ler a imagem.");
-            }
-          }}
-        />
-      </label>
       {!r.linked &&
         r.time &&
         j.attachment !== r.id &&
@@ -759,7 +1189,10 @@ function ReceiptActions({ r, p, write }: { r: Receipt; p: Preferences; write: Wr
                     if (!confirm("Confirmar associação do comprovante à jornada?")) return;
                     if (
                       await write((t) => {
-                        if (t.receipts[r.id]?.linked !== false || t.days[r.date]?.[side]?.time !== mark?.time)
+                        if (
+                          JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r) ||
+                          t.days[r.date]?.[side]?.time !== mark?.time
+                        )
                           throw Error("O registro mudou. Confira a jornada.");
                         let next = t;
                         if (!mark || decision === "use")
@@ -868,13 +1301,19 @@ export function ReceiptLibrary({
   write,
   onDay,
   initialDate = "",
+  initialOpen = "",
+  visible = true,
+  ids,
 }: {
   initialDate?: string;
+  initialOpen?: string;
+  visible?: boolean;
+  ids?: string[];
   p: Preferences;
   write: WriteTracker;
   onDay: (d: string) => void;
 }) {
-  const [opened, setOpened] = useState(""),
+  const [opened, setOpened] = useState(initialOpen),
     [grid, setGrid] = useState(true),
     [selected, select] = useState<string[]>([]);
   const all = Object.values(p.tracking?.receipts ?? {}),
@@ -889,6 +1328,7 @@ export function ReceiptLibrary({
   const rows = Object.values(p.tracking?.receipts ?? {})
     .filter(
       (r) =>
+        (!ids || ids.includes(r.id)) &&
         r.date.startsWith(period) &&
         (!date || r.date === date) &&
         (!filter ||
@@ -904,6 +1344,7 @@ export function ReceiptLibrary({
     .sort((a, b) => b.date.localeCompare(a.date));
   return (
     <section className="time-card form-stack">
+      {ids && <p>Comprovantes desta importação</p>}
       <div className="proof-modes" role="group" aria-label="Visualização dos comprovantes">
         {["Grade", "Lista"].map((v, i) => (
           <button key={v} aria-pressed={grid === (i === 0)} onClick={() => setGrid(i === 0)}>
@@ -912,7 +1353,7 @@ export function ReceiptLibrary({
         ))}
       </div>
       <details>
-        <summary>Buscar e filtrar</summary>
+        <DisclosureTitle>Buscar e filtrar</DisclosureTitle>
         <div className="form-columns">
           <label>
             Mês
@@ -1007,7 +1448,8 @@ export function ReceiptLibrary({
         </section>
       ))}
       {!rows.length && <p>Nenhum comprovante neste filtro.</p>}
-      {current &&
+      {visible &&
+        current &&
         [current].map((r) => (
           <Sheet key={r.id} title="Detalhes do comprovante" onClose={() => setOpened("")}>
             <div className="form-stack">
@@ -1015,90 +1457,147 @@ export function ReceiptLibrary({
                 {r.date.split("-").reverse().join("/")} · {r.time ?? "Sem horário"}
               </h3>
               <small>
-                {r.side ? sides[r.side] : "Arquivo"} · NSR {r.nsr ?? "indisponível"}
+                {r.side ? sides[r.side] : "Arquivo"} · {r.checked ? "Conferido" : "A conferir"}
               </small>
-              <StoredPhoto r={r} />
-              <ReceiptActions r={r} p={p} write={write} />
-              <p>
-                {p.tracking?.days[r.date]?.attachment === r.id
-                  ? "Anexo da ocorrência"
-                  : r.linked
-                    ? "Associado à jornada"
-                    : "Sem associação"}{" "}
-                · {r.checked ? "Conferido" : "A conferir"}
-              </p>
-              {((r.readDate && r.readDate !== r.date) || (r.readTime && r.readTime !== r.time)) && (
+              <StoredPhoto
+                r={r}
+                actions={
+                  <>
+                    <ReplacePhoto r={r} write={write} setMessage={setError} />
+                    <button className="text-button proof-tool" onClick={() => onDay(r.date)}>
+                      <Icon name="calendar" size={18} /> Jornada
+                    </button>
+                  </>
+                }
+              />
+              <details open={!r.linked || undefined}>
+                <DisclosureTitle>Associação e divergências</DisclosureTitle>
                 <p>
-                  Leitura inicial · {r.readDate?.split("-").reverse().join("/")} {r.readTime}
+                  {p.tracking?.days[r.date]?.attachment === r.id
+                    ? "Anexo da ocorrência"
+                    : r.linked
+                      ? "Associado à jornada"
+                      : "Sem associação"}
                 </p>
-              )}
-              <p>{r.reason}</p>
-              <b>{discrepancy(r, journey(r.date, p))}</b>
-              {r.linked &&
-                r.side &&
-                r.time &&
-                discrepancy(r, journey(r.date, p)) === "Horários divergentes" && (
-                  <button
-                    className="secondary-button"
-                    onClick={() =>
-                      void write((t) => {
-                        const j = t.days[r.date],
-                          m = j?.[r.side!];
-                        if (!m || m.time !== journey(r.date, p)[r.side!]?.time)
-                          throw Error("O registro mudou.");
-                        return {
-                          ...changeDay(t, r.date, j, "Diferença aceita · " + m.time + " / " + r.time),
-                          receipts: {
-                            ...t.receipts,
-                            [r.id]: {
-                              ...r,
-                              checked: true,
-                              resolution: { choice: "accepted", personal: m.time, proof: r.time! },
-                            },
-                          },
-                        };
-                      })
-                    }
-                  >
-                    Aceitar diferença e manter horário pessoal
-                  </button>
+                <ReceiptActions key={r.date + (r.side ?? "")} r={r} p={p} write={write} />
+                {r.linked &&
+                  r.side &&
+                  r.time &&
+                  (() => {
+                    const j = journey(r.date, p),
+                      mark = j[r.side];
+                    return (
+                      <dl className="time-facts">
+                        <div>
+                          <dt>Horário do comprovante</dt>
+                          <dd>
+                            {r.time} · {punctual(r.side, { time: r.time, source: "Comprovante" }, j)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Registro pessoal</dt>
+                          <dd>
+                            {mark?.time ?? "Ausente"} · {punctual(r.side, mark, j)}
+                          </dd>
+                        </div>
+                        {mark && (
+                          <div>
+                            <dt>Diferença</dt>
+                            <dd>{Math.abs(minutes(mark.time) - minutes(r.time))} min</dd>
+                          </div>
+                        )}
+                      </dl>
+                    );
+                  })()}
+                {((r.readDate && r.readDate !== r.date) || (r.readTime && r.readTime !== r.time)) && (
+                  <p>
+                    Leitura inicial · {r.readDate?.split("-").reverse().join("/")} {r.readTime}
+                  </p>
                 )}
+                <p>{r.reason}</p>
+                <b>{discrepancy(r, journey(r.date, p))}</b>
+                {r.linked &&
+                  r.side &&
+                  r.time &&
+                  discrepancy(r, journey(r.date, p)) === "Horários divergentes" && (
+                    <button
+                      className="secondary-button"
+                      onClick={() =>
+                        void write((t) => {
+                          const j = t.days[r.date],
+                            m = j?.[r.side!];
+                          if (
+                            JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r) ||
+                            !m ||
+                            m.time !== journey(r.date, p)[r.side!]?.time
+                          )
+                            throw Error("O registro mudou.");
+                          return {
+                            ...changeDay(t, r.date, j, "Diferença aceita · " + m.time + " / " + r.time),
+                            receipts: {
+                              ...t.receipts,
+                              [r.id]: {
+                                ...r,
+                                checked: true,
+                                resolution: { choice: "accepted", personal: m.time, proof: r.time! },
+                              },
+                            },
+                          };
+                        })
+                      }
+                    >
+                      Aceitar diferença e manter horário pessoal
+                    </button>
+                  )}
+              </details>
               <details>
-                <summary>Histórico da jornada</summary>
-                {journey(r.date, p).history.map((h, i) => (
+                <DisclosureTitle>Dados do comprovante</DisclosureTitle>
+                <p>NSR {r.nsr ?? "não identificado"}</p>
+                <p>
+                  Leitura original · {r.readDate ? brDate(r.readDate) : "Data não identificada"} ·{" "}
+                  {r.readTime ?? "Horário não identificado"} · NSR {r.readNsr ?? "não identificado"}
+                </p>
+                {r.corrections?.map((event, i) => (
                   <p key={i}>
-                    {h.action} {h.reason}
+                    Correção em {new Date(event.at).toLocaleString("pt-BR")} · {event.reason}
                   </p>
                 ))}
+                {similar(r) && <p>Possível duplicidade</p>}
               </details>
-              <button className="text-button" onClick={() => onDay(r.date)}>
-                Abrir jornada
-              </button>
-              <button
-                className="text-button"
-                onClick={() =>
-                  void write((t) => {
-                    const reviews = { ...t.reviews };
-                    delete reviews[monday(r.date)];
-                    return {
-                      ...t,
-                      reviews,
-                      receipts: {
-                        ...t.receipts,
-                        [r.id]: {
-                          ...t.receipts[r.id],
-                          checked: !r.checked,
-                          resolution: r.checked ? undefined : r.resolution,
+              <details>
+                <DisclosureTitle>Histórico da jornada</DisclosureTitle>
+                <JourneyHistory history={journey(r.date, p).history} />
+              </details>
+              <ReceiptEditor r={r} p={p} write={write} />
+              <details>
+                <DisclosureTitle>Conferência</DisclosureTitle>
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    void write((t) => {
+                      const reviews = { ...t.reviews };
+                      delete reviews[monday(r.date)];
+                      return {
+                        ...t,
+                        reviews,
+                        receipts: {
+                          ...t.receipts,
+                          [r.id]: {
+                            ...t.receipts[r.id],
+                            checked: !r.checked,
+                            resolution: r.checked ? undefined : r.resolution,
+                          },
                         },
-                      },
-                    };
-                  })
-                }
-              >
-                {r.checked ? "Reabrir conferência" : "Marcar conferido"}
-              </button>
+                      };
+                    })
+                  }
+                >
+                  {r.checked ? "Reabrir conferência" : "Marcar conferido"}
+                </button>
+              </details>
+              {error && <p role="status">{error}</p>}
               <button
-                className="text-button danger"
+                className="text-button danger delete-proof"
                 onClick={() => {
                   if (
                     confirm(
@@ -1106,6 +1605,8 @@ export function ReceiptLibrary({
                     )
                   )
                     void write((t) => {
+                      if (JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r))
+                        throw Error("O comprovante mudou. Reabra os detalhes.");
                       const receipts = { ...t.receipts },
                         reviews = { ...t.reviews };
                       delete receipts[r.id];
@@ -1122,7 +1623,7 @@ export function ReceiptLibrary({
             </div>
           </Sheet>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {error && !current && <p role="alert">{error}</p>}
     </section>
   );
 }

@@ -57,6 +57,8 @@ const receiptSchema = z.object({
     .optional(),
   readDate: dateField.optional(),
   readTime: timeField.optional(),
+  readNsr: z.string().regex(/^\d{1,20}$/).optional(),
+  corrections: z.array(z.object({ at: stamp, reason: note })).max(10000).optional(),
   side: z.enum(["entry", "exit"]).optional(),
   nsr: z
     .string()

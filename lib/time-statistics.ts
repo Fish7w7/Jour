@@ -3,6 +3,7 @@ import {
   clock,
   duration,
   issues,
+  elapsedPractice,
   journey,
   minutes,
   practical,
@@ -34,12 +35,7 @@ export function timeStatistics(p: Preferences, start: string, end: string, today
     };
   });
   const work = rows.filter((r) => r.work),
-    past = work.filter(
-      (r) =>
-        (!p.tracking?.config.startDate || r.d >= p.tracking.config.startDate) &&
-        (r.d < today ||
-          (r.d === today && (minutes(now) > minutes(r.j.shift.end) + r.j.shift.late || r.s.complete))),
-    );
+    past = work.filter((r) => elapsedPractice(r.d, r.j, today, now, p.tracking?.config.startDate));
   const complete = past.filter((r) => r.s.complete),
     eligible = past.filter((r) => !r.s.waived),
     regular = eligible.filter(

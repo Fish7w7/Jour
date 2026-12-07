@@ -1,32 +1,92 @@
-import { isCivilDate } from "./dates.ts";
-import { minutes } from "./time-tracking.ts";
-import type { Journey, Receipt, Side } from "./time-model.ts";
+import { brDate, isCivilDate, monday } from "./dates.ts";
+import { changeDay, minutes } from "./time-tracking.ts";
+import type { Journey, Receipt, Side, Tracker } from "./time-model.ts";
+
+const digits = (s: string) =>
+  s
+    .toUpperCase()
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1")
+    .replace(/S/g, "5")
+    .replace(/B/g, "8")
+    .replace(/Z/g, "2");
+const glyph = "[\\dOIlSBZ]";
+const datePattern = new RegExp(
+  "(?<![\\w/.-])(" +
+    glyph +
+    "{1,2})\\s*[/.-]\\s*(" +
+    glyph +
+    "{1,2})\\s*[/.-]\\s*(" +
+    glyph +
+    "{4})(?![\\w/.-])",
+  "gi",
+);
+export function clockCandidate(token: string) {
+  const match = digits(token.trim()).match(/^(\d{2})\s*[:.;h]?\s*(\d{2})$/i);
+  return match && +match[1] < 24 && +match[2] < 60 ? match[1] + ":" + match[2] : "";
+}
+export const serialLabel = /\bN[. \t]*[S5][. \t]*R\b/i;
+export function serialCandidate(token: string) {
+  const value = digits(token.trim().replace(/[ \t]/g, ""));
+  return /\d/.test(token) && /^\d{1,20}$/.test(value) ? value : "";
+}
+export function multipleSlips(text: string) {
+  return [/\bCOMPROVANTE\s+DE\s+REGISTRO/gi, /\bP[I1]S\b/gi, /\bCNPJ\b/gi].some(
+    (re) => (text.match(re)?.length ?? 0) > 1,
+  );
+}
+export function slipCandidates(text: string) {
+  const lines = text.split(/\r?\n/).filter((l) => !/autentica|assinatura|hash/i.test(l));
+  const stampLines = lines.filter((l) => !/\b(?:CNPJ|NSR|EQUIPAMENTO)\b/i.test(l) || /\bP[I1]S\b/i.test(l));
+  const withDates = stampLines.filter((l) => l.match(datePattern));
+  const punch = withDates.filter((l) => /\bP[I1]S\b/i.test(l));
+  const dates = new Set<string>(),
+    times = new Set<string>(),
+    serials = new Set<string>();
+  const relevant = punch.length ? punch : withDates;
+  for (const line of relevant) {
+    for (const match of line.matchAll(datePattern)) {
+      const value = digits(match[3] + "-" + match[2].padStart(2, "0") + "-" + match[1].padStart(2, "0"));
+      if (!isCivilDate(value)) continue;
+      dates.add(value);
+      // Relax the separator only in the slot immediately following a valid civil date.
+      const token = line
+        .slice(match.index! + match[0].length)
+        .match(/^[ \t|,;-]+([\dOIlSBZ]{2}(?:\s*[:.;h]\s*|[ \t]?)[\dOIlSBZ]{2})(?![\w./:-])/i);
+      if (token && clockCandidate(token[1])) times.add(clockCandidate(token[1]));
+    }
+  }
+  for (const line of punch.length ? punch : stampLines) {
+    for (const match of line.matchAll(/(?<![\w:])([\dOIlSBZ]{2}\s*:\s*[\dOIlSBZ]{2})(?![\w:])/gi)) {
+      const v = clockCandidate(match[1]);
+      if (v) times.add(v);
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const match = serialLabel.exec(lines[i]);
+    if (!match) continue;
+    let tail = lines[i]
+      .slice(match.index + match[0].length)
+      .replace(/^[. \t:º°#=-]+/, "")
+      .trim();
+    if (!tail) tail = (lines[i + 1] ?? "").trim();
+    else if (serialCandidate(tail) && serialCandidate(lines[i + 1] ?? "")) {
+      // A bare following identifier is ambiguous. Join only an indented, short continuation.
+      if (/^[ \t]+/.test(lines[i + 1]) && tail.length <= 4 && lines[i + 1].trim().length <= 6)
+        tail += " " + lines[i + 1].trim();
+      else continue;
+    }
+    tail = tail.split(/\s+(?=CNPJ|P[I1]S|ENDERE|EQUIPAMENTO|DATA\b)/i)[0];
+    const serial = serialCandidate(tail);
+    if (serial) serials.add(serial);
+  }
+  return { date: [...dates], time: [...times], nsr: [...serials] };
+}
 export function parseSlip(text: string) {
-  // Substitute glyphs only inside a complete date/time or explicitly labeled serial number.
-  const digits = (s: string) =>
-    s.toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1").replace(/S/g, "5").replace(/B/g, "8");
-  const lines = text.split(/\r?\n/);
-  const datePattern = /(?<![\dA-Z])([\dOIlSB]{2})[/.\-]([\dOIlSB]{2})[/.\-]([\dOIlSB]{4})(?![\dA-Z])/gi;
-  const timePattern = /(?<![\dA-Z])([\dOIlSB]{2}):([\dOIlSB]{2})(?![\dA-Z])/gi;
-  // Prefer a date and time from the same line. Ambiguous documents need manual review.
-  const pairs = lines.filter((line) => line.match(datePattern) && line.match(timePattern));
-  const relevant = (pairs.length ? pairs : lines).join("\n");
-  const dates = new Set(
-    Array.from(relevant.matchAll(datePattern), (m) => digits(m[3] + "-" + m[2] + "-" + m[1])).filter(
-      isCivilDate,
-    ),
-  );
-  const times = new Set(
-    Array.from(relevant.matchAll(timePattern), (m) => digits(m[1] + ":" + m[2])).filter((t) =>
-      /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t),
-    ),
-  );
-  const serial = text.match(/\bNSR\s*[:#-]?\s*([\dOIlSB]{1,20})\b/i);
-  return {
-    date: dates.size === 1 ? [...dates][0] : "",
-    time: times.size === 1 ? [...times][0] : "",
-    nsr: serial ? digits(serial[1]) : "",
-  };
+  if (multipleSlips(text)) return { date: "", time: "", nsr: "" };
+  const values = slipCandidates(text);
+  const unique = (candidates: string[]) => (candidates.length === 1 ? candidates[0] : "");
+  return { date: unique(values.date), time: unique(values.time), nsr: unique(values.nsr) };
 }
 export function suggestSide(time: string, j: Journey): Side | "" {
   if (!time) return "";
@@ -47,4 +107,55 @@ export function duplicates(rows: Receipt[], hash: string, date: string, time: st
 export async function fingerprint(blob: Blob) {
   const bytes = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function compareReading(first: string, second: string) {
+  return {
+    value: first && second && first !== second ? "" : first || second,
+    conflict: first && second && first !== second ? [first, second] : undefined,
+  };
+}
+
+export type ReceiptEdits = Pick<Receipt, "date" | "time" | "nsr" | "side">;
+export function editReceipt(t: Tracker, original: Receipt, edits: ReceiptEdits, reread = false) {
+  const current = t.receipts[original.id];
+  if (JSON.stringify(current) !== JSON.stringify(original))
+    throw Error("O comprovante mudou. Reabra os detalhes.");
+  const changedLink = original.date !== edits.date || original.side !== edits.side || !edits.time;
+  const changedTime = original.time !== edits.time;
+  const linked = original.linked && !changedLink;
+  const receipt = {
+    ...original,
+    ...edits,
+    linked,
+    checked: false,
+    resolution: linked && !changedTime ? original.resolution : undefined,
+  };
+  const describe = (r: ReceiptEdits) =>
+    [
+      brDate(r.date),
+      r.side === "entry" ? "Entrada" : r.side === "exit" ? "Saída" : "Arquivo",
+      r.time ?? "sem horário",
+      "NSR " + (r.nsr ?? "ausente"),
+    ].join(" · ");
+  const action = "Comprovante corrigido" + (original.linked && !linked ? " e desassociado" : "");
+  const reason = (reread ? "Nova leitura confirmada · " : "") + describe(original) + " → " + describe(edits);
+  const corrections = [...(original.corrections ?? []), { at: new Date().toISOString(), reason }];
+  if (corrections.length > 10000) throw Error("Limite de correções deste comprovante atingido.");
+  let next = t;
+  for (const d of new Set([original.date, edits.date])) {
+    const day = next.days[d];
+    if (day)
+      next = changeDay(
+        next,
+        d,
+        day.attachment === original.id && d !== edits.date ? { ...day, attachment: undefined } : day,
+        action,
+        reason,
+      );
+  }
+  const reviews = { ...next.reviews };
+  delete reviews[monday(original.date)];
+  delete reviews[monday(edits.date)];
+  return { ...next, reviews, receipts: { ...next.receipts, [original.id]: { ...receipt, corrections } } };
 }

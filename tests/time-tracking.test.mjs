@@ -19,7 +19,7 @@ import { timePlan, timeAlerts } from "../lib/time-alerts.ts";
 import { timeStatistics } from "../lib/time-statistics.ts";
 import { parsePlan } from "../lib/push-input.ts";
 import { pushPlan } from "../lib/notifications.ts";
-import { duplicates, parseSlip, suggestSide, fingerprint } from "../lib/receipts.ts";
+import { multipleSlips, clockCandidate, serialCandidate, slipCandidates, compareReading, editReceipt, duplicates, parseSlip, suggestSide, fingerprint } from "../lib/receipts.ts";
 import { readBackup, exportBackup } from "../lib/backup.ts";
 import { mergeBackup, metadataOnly, readArchive, photoName } from "../lib/time-files.ts";
 import { zipSync, strToU8 } from "fflate";
@@ -151,7 +151,7 @@ test("percentuais de completude, tempo e regularidade excluem futuro e Senac", (
     map = Object.fromEntries(stats);
   assert.equal(map["Práticas decorridas"], 1);
   assert.equal(map["Práticas previstas"], 3);
-  assert.equal(map["Tempo registrado"], "4h 06min");
+  assert.equal(map["Tempo registrado"], "4h06min");
   assert.equal(map["Completude · completas / decorridas"], "100% (1/1)");
   assert.match(map["Regularidade · completas na tolerância / decorridas não dispensadas"], /^100%/);
 });
@@ -283,4 +283,58 @@ test("aceite da diferença vale apenas para os dois horários revisados", () => 
   assert.ok(!issues(day, p, day, "18:00").includes("Horários divergentes"));
   write(p, "exit", "17:03", "17:02", "Correção");
   assert.ok(issues(day, p, day, "18:00").includes("Horários divergentes"));
+});
+
+test("térmico fictício separa identificação, horário impresso e leituras conflitantes",()=>{
+  const text="CNPJ: 00.000.000/0000-00    N.S.R: 0000I68\nPIS 00000000000 03/12/2026 12:56\nAUTENTICACAO 03/01/2028 12:58";
+  assert.deepEqual(parseSlip(text),{date:day,time:"12:56",nsr:"0000168"});
+  assert.deepEqual(compareReading("12:56","12:58"),{value:"",conflict:["12:56","12:58"]});
+  assert.equal(parseSlip("NSR\nCNPJ 00000000000000").nsr,"");
+  assert.equal(parseSlip("NSR 123/456").nsr,"");
+  assert.deepEqual(slipCandidates("PIS 000 03/12/2026 12:56\nPIS 000 03/12/2026 12:58").time,["12:56","12:58"]);
+});
+test("corrigir um comprovante de 1.9.0 preserva foto, leitura original, registros e divergência aceita",()=>{
+  const p=make(); write(p,"entry","12:58");
+  const id=crypto.randomUUID(), r={id,date:day,time:"12:56",readTime:"12:58",linked:true,side:"entry",checked:true,
+    reason:"",hash:"a".repeat(64),size:10,mime:"image/png",photo:true,added:new Date().toISOString(),
+    resolution:{personal:"12:58",proof:"12:56",choice:"accepted"}};
+  p.tracking.receipts[id]=r;
+  p.tracking.reviews["2026-11-30"]=r.added;
+  const edit={date:day,time:"12:56",side:"entry",nsr:"0000168"};
+  const t=editReceipt(p.tracking,r,edit);
+  assert.equal(trackerSchema.safeParse(t).success,true);
+  assert.equal(t.receipts[id].resolution.choice,"accepted");
+  assert.deepEqual(t.days[day].entry,p.tracking.days[day].entry);
+  assert.deepEqual(t.reviews,{});
+  assert.ok(!issues(day,{...p,tracking:t},day,"18:00").includes("Horários divergentes"));
+  assert.throws(()=>editReceipt(t,r,edit),/mudou/);
+  const moved=editReceipt(t,t.receipts[id],{...edit,date:senac,time:"12:55"});
+  assert.equal(moved.receipts[id].linked,false);
+  assert.equal(moved.receipts[id].hash,r.hash);
+  assert.equal(moved.receipts[id].readTime,"12:58");
+  assert.equal(moved.receipts[id].corrections.length,2);
+  assert.equal(moved.days[day].entry.time,"12:58");
+  assert.equal(trackerSchema.safeParse(moved).success,true);
+});
+
+test("horário sem separador requer contexto de data e preserva limites civis",()=>{
+  assert.equal(parseSlip("PIS: 00000000 29.02.2028 2359").time,"23:59");
+  assert.equal(parseSlip("PIS: 00000000 29.02.2027 2359").time,"");
+  assert.equal(parseSlip("PIS: 1256").time,"");
+  assert.equal(parseSlip("CNPJ: 00000000001256").time,"");
+  assert.equal(clockCandidate("IZ;S6"),"12:56");
+  assert.equal(clockCandidate("24:00"),"");assert.equal(clockCandidate("00:00"),"00:00");
+});
+test("NSR fragmentado mantém zeros e não incorpora identificadores vizinhos",()=>{
+  assert.equal(parseSlip("CNPJ 00.000.000/0000-00 N.S.R:\n000 5B6").nsr,"000586");
+  assert.equal(serialCandidate("000/000"),"");
+  assert.equal(parseSlip("NSR 000\n  568").nsr,"000568");
+  assert.equal(parseSlip("NSR 000568\n12345678901").nsr,"");
+  assert.equal(parseSlip("NSR: EQUIPAMENTO 000056").nsr,"");
+  assert.equal(parseSlip("NSR: 000 056 CNPJ: 11111111111111").nsr,"000056");
+});
+test("separa sinais de dois documentos de horários conflitantes num único papel",()=>{
+  assert.equal(multipleSlips("CNPJ: 000\nPIS: 00 03/12/2026 12:56 12:58"),false);
+  assert.equal(multipleSlips("COMPROVANTE DE REGISTRO\nCOMPROVANTE DE REGISTRO"),true);
+  assert.deepEqual(slipCandidates("PIS: 000 03/12/2026 12:56 12:58").time,["12:56","12:58"]);
 });

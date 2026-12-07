@@ -47,10 +47,10 @@ export function DatesView({ today, important, preferences, onDate, onBirthday }:
 
   if (showAllDates) return <>
     <div className="page-heading dates-directory-heading">
-      <button className="text-button dates-back" type="button" onClick={() => changeView(false)}>
-        <Icon name="left" size={17} /> Voltar para Datas
+      <div className="time-page-heading"><button aria-label="Voltar para Datas" className="icon-button compact-back" type="button" onClick={() => changeView(false)}>
+        <Icon name="left" size={18} />
       </button>
-      <h1 ref={directoryHeading} tabIndex={-1}>Todas as datas</h1>
+      <h1 ref={directoryHeading} tabIndex={-1}>Todas as datas</h1></div>
       <p className="muted">Próximas ocorrências, organizadas por mês.</p>
     </div>
     <DateDirectory today={today} items={important} datePreferences={preferences.dates} onDate={onDate} />
@@ -134,7 +134,7 @@ function Birthdays({ today, birthdays, onBirthday }: {
       </ul>
       {entries.length > previewCount && <button type="button" className="text-button birthday-more"
         aria-expanded={expanded} aria-controls="birthday-list" onClick={() => setExpanded(!expanded)}>
-        {expanded ? "Mostrar menos" : `Ver todos os ${entries.length} aniversários`}
+        {expanded ? "Mostrar menos" : `Ver todos os ${entries.length} aniversários`} <Icon name="down" size={16} className="disclosure-chevron" />
       </button>}
     </> : <div className="birthday-empty">
       <span className="birthday-gift"><Icon name="gift" size={21} /></span>

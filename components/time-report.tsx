@@ -1,12 +1,14 @@
+import { Icon } from "./icon";
+import { DisclosureTitle } from "./disclosure-title";
 import { useState } from "react";
-import { addDays, moveMonth, formatDate, monthGrid, week } from "../lib/dates";
+import { brDate,addDays, moveMonth, formatDate, monthGrid, week } from "../lib/dates";
 import { schedule, type Preferences } from "../lib/schedule";
 import { timeStatistics } from "../lib/time-statistics";
 import { duration, punctual } from "../lib/time-tracking";
 import { download } from "../lib/time-files";
 import { occurrences } from "../lib/time-model";
 
-const brDate = (d: string) => d.split("-").reverse().join("/");
+
 
 export function TimeReport({
   p,
@@ -14,6 +16,7 @@ export function TimeReport({
   today,
   now,
   mode,
+  visible,
   onDay,
   onResolve,
 }: {
@@ -21,6 +24,7 @@ export function TimeReport({
   date: string;
   today: string;
   now: string;
+  visible:boolean;
   mode: "Histórico" | "Estatísticas" | "Pendências";
   onDay: (d: string) => void;
   onResolve: (d: string, issue: string) => void;
@@ -80,7 +84,7 @@ export function TimeReport({
     ...(showProof ? ["Comprovantes"] : []),
   ];
   const data = shown.map(({ d, j, s, proof }) => [
-    d.split("-").reverse().join("/"),
+    brDate(d),
     j.shift.start + "–" + j.shift.end,
     j.shift.early + "/" + j.shift.late,
     j.entry?.time ?? "",
@@ -159,7 +163,7 @@ export function TimeReport({
     );
   }
   return (
-    <section className="time-card form-stack report-screen">
+    <section hidden={!visible} className="time-card form-stack report-screen">
       <div className="period-control">
         <button
           disabled={!["Mês", "Semana"].includes(range)}
@@ -184,7 +188,7 @@ export function TimeReport({
         </button>
       </div>
       <details>
-        <summary>Período e filtros</summary>
+        <DisclosureTitle>Período e filtros</DisclosureTitle>
         <div className="form-columns">
           <label>
             Período
@@ -283,7 +287,7 @@ export function TimeReport({
             })}
           </section>
           <details>
-            <summary>Métricas detalhadas</summary>
+            <DisclosureTitle>Métricas detalhadas</DisclosureTitle>
             <dl className="time-facts">
               {stats.map(([k, v]) => (
                 <div key={k}>
@@ -298,7 +302,7 @@ export function TimeReport({
             </p>
           </details>
           <details>
-            <summary>Personalizar relatório</summary>
+            <DisclosureTitle>Personalizar relatório</DisclosureTitle>
             {(
               [
                 ["Resumo", summary, setSummary],
@@ -330,7 +334,7 @@ export function TimeReport({
               Imprimir / salvar PDF
             </button>
           </div>
-          <article className="time-print" data-summary-only={!details}>
+          <article className={visible ? "time-print" : "sr-only"} data-summary-only={!details}>
             <header>
               <b>Jour</b>
               <span>Acompanhamento pessoal</span>
@@ -393,6 +397,7 @@ export function TimeReport({
           )}
           {!shown.length && (
             <div className="empty-report">
+              {mode === "Pendências" && <Icon name="complete" className="success-icon" size={32} />}
               <h3>{mode === "Pendências" ? "Tudo em dia" : "Nenhuma jornada"}</h3>
               <p>{mode==="Pendências"?"Nenhuma pendência encontrada neste período.":"Experimente outro período ou filtro."}</p>
             </div>

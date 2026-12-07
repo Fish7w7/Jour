@@ -164,8 +164,8 @@ try {
   await shot("09-lote");
   await click("Reconhecer texto");
   await page.getByText(/Leitura concluída|Leitura parcial|OCR indisponível/).waitFor({ timeout: 40000 });
-  assert.equal(await label("Data lida").inputValue(), "2026-12-03");
-  assert.equal(await label("Horário lido").inputValue(), "17:04");
+  assert.equal(await label("Data confirmada").inputValue(), "2026-12-03");
+  assert.equal(await label("Horário confirmado").inputValue(), "17:04");
   await shot("10-revisao-ocr");
   await page.getByRole("combobox", { name: /^Ao confirmar/ }).selectOption("keep");
   await page.getByText(/Diferença de 2 min/).scrollIntoViewIfNeeded();
@@ -175,10 +175,10 @@ try {
   await ctx.setOffline(true);
   await click("Reconhecer texto");
   await page.getByText(/Leitura concluída/).waitFor({ timeout: 75000 });
-  assert.equal(await label("Data lida").inputValue(), "2026-12-02");
-  assert.equal(await label("Horário lido").inputValue(), "12:59");
+  assert.equal(await label("Data confirmada").inputValue(), "2026-12-02");
+  assert.equal(await label("Horário confirmado").inputValue(), "12:59");
   await click("Confirmar e salvar");
-  await button("Voltar").click();
+  await button("Voltar para Ponto").click();
   await click("Comprovantes");
   await page.waitForFunction(() => { const thumbs = [...document.querySelectorAll(".proof-grid .proof-thumb img")]; return thumbs.length === 2 && thumbs.every(img => img.complete && img.naturalWidth > 0); });
   await shot("12-grade");
@@ -196,7 +196,7 @@ try {
   const filesDownload = page.waitForEvent("download");
   await click("Exportar imagens em ZIP");
   assert.match((await filesDownload).suggestedFilename(), /zip$/);
-  await click("Voltar");
+  await click("Voltar para Ponto");
   for (const [area, name] of [
     ["Pendências", "13-pendencias"],
     ["Histórico", "14-historico"],
@@ -214,7 +214,7 @@ try {
       await page.pdf({ path: out + "/relatorio-jornada.pdf", preferCSSPageSize: true });
       await page.emulateMedia({ media: "screen" });
     }
-    await click("Voltar");
+    await click("Voltar para Ponto");
   }
   await page.reload();
   await click("Ponto");
@@ -223,7 +223,7 @@ try {
   await page.locator("input[type=file][multiple]").setInputFiles(files[0]);
   await click("Reconhecer texto");
   await page.getByText(/Leitura concluída/).waitFor({ timeout: 40000 });
-  assert.equal(await label("Horário lido").inputValue(), "17:04");
+  assert.equal(await label("Horário confirmado").inputValue(), "17:04");
   await page.getByText("Possível duplicidade", { exact: true }).waitFor();
   await click("Confirmar e salvar");
   await page.getByText("Escolha como tratar a possível duplicidade.").waitFor();
@@ -233,7 +233,7 @@ try {
   await page.getByRole("button", { name: /Cancelar OCR/ }).click();
   await button("Reconhecer texto").waitFor();
   await click("Cancelar importação");
-  await click("Voltar");
+  await click("Voltar para Ponto");
   const blank = await page.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = 160;
@@ -249,10 +249,10 @@ try {
     .setInputFiles({ name: "ilegivel.png", mimeType: "image/png", buffer: Buffer.from(blank, "base64") });
   await click("Reconhecer texto");
   await page.getByText(/Leitura parcial/).waitFor({ timeout: 40000 });
-  assert.equal(await label("Data lida").inputValue(), "");
-  assert.equal(await label("Horário lido").inputValue(), "");
+  assert.equal(await label("Data confirmada").inputValue(), "");
+  assert.equal(await label("Horário confirmado").inputValue(), "");
   await click("Cancelar importação");
-  await click("Voltar");
+  await click("Voltar para Ponto");
   await click("Calendário");
   await shot("17-calendario");
   await click("Ponto");

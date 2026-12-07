@@ -1,3 +1,4 @@
+import { DisclosureTitle } from "./disclosure-title";
 import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { addDays, capitalize, formatDate, longDate, monday, monthLabel } from "../lib/dates";
 import { emptyDay, itemHours, simultaneous, withinCalendar, type CalendarDay, type CalendarItem, type monthSummary } from "../lib/calendar";
@@ -140,7 +141,7 @@ export function MonthSummary({ counts, date }: { counts: ReturnType<typeof month
     ...(counts.outside ? [["Dias fora do período oficial", counts.outside]] : []),
   ];
   return <details className="panel cal-summary">
-    <summary><Icon name="calendar" size={17} /><span>Resumo mensal</span><Icon name="right" size={15} /></summary>
+    <DisclosureTitle><Icon name="calendar" size={17} /><span>Resumo mensal</span></DisclosureTitle>
     <div><p>{capitalize(monthLabel(date))} · Todas as categorias</p>
       <dl>{rows.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
     </div>

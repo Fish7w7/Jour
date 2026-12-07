@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { DisclosureTitle } from "./disclosure-title";
+import { JourneyHistory } from "./journey-history";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
   addDays,
   formatDate,
@@ -15,6 +17,7 @@ import {
   clock,
   duration,
   issues,
+  elapsedPractice,
   journey,
   lastPractice,
   locate,
@@ -45,6 +48,7 @@ type Area =
   | "Comprovantes"
   | "Conferência semanal";
 type Props = {
+  scanGuard: React.RefObject<(() => boolean) | null>;
   p: Preferences;
   today: string;
   date: string;
@@ -59,6 +63,19 @@ const toolsList = {
   Comprovantes: "archive",
   Estatísticas: "dates",
   "Conferência semanal": "check",
+} as const;
+
+const weekIcons = {
+  Teoria: "book",
+  "Sem atividade": "minus",
+  Futura: "today",
+  Prevista: "today",
+  "Registro pendente": "alert",
+  Incompleta: "partial",
+  "Fora da tolerância": "flag",
+  Completa: "complete",
+  "Anterior ao acompanhamento": "neutral",
+  Dispensada: "minus",
 } as const;
 
 export function TimeToday({ p, date, open }: { p: Preferences; date: string; open: () => void }) {
@@ -93,7 +110,11 @@ export function TimeToday({ p, date, open }: { p: Preferences; date: string; ope
     </section>
   );
 }
-export function TimeScreen({ p, today, date, onDate, write, pending, error }: Props) {
+export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, error }: Props) {
+  const [libraryVisit, setLibraryVisit] = useState(0);
+  const [libraryScope, setLibraryScope] = useState<{ ids?: string[]; open?: string }>({});
+  const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number }[]>([]);
+  const targetScroll = useRef<number | undefined>(undefined);
   const [libraryDate, setLibraryDate] = useState("");
   const [area, setArea] = useState<Area>("Jornada"),
     [panel, setPanel] = useState<"manual" | "occurrence" | undefined>();
@@ -101,7 +122,11 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
     [msg, message] = useState(""),
     [side, setSide] = useState<Side>("entry"),
     [manual, setManual] = useState(date);
-  useEffect(()=>{if(!msg)return;const timer=window.setTimeout(()=>message(""),5000);return()=>window.clearTimeout(timer);},[msg]);
+  useEffect(() => {
+    if (!msg) return;
+    const timer = window.setTimeout(() => message(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [msg]);
   const [locating, setLocating] = useState(false),
     [geoError, setGeoError] = useState("");
   const [geo, setGeo] = useState<{ context: string; at: number; value: ReturnType<typeof proximity> }>();
@@ -141,15 +166,46 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
       ).length,
     [p, t, today, now, grouped],
   );
-  const summary = work.filter((d) => status(d, journey(d, p), today, now).complete).length;
+  const tracked = work.filter((d) => !c.startDate || d >= c.startDate);
+  const elapsedDays = tracked.filter((d) => elapsedPractice(d, journey(d, p), today, now, c.startDate));
+  const summary = elapsedDays.filter((d) => status(d, journey(d, p), today, now).complete).length;
+  useLayoutEffect(() => {
+    if (targetScroll.current === undefined) return;
+    document.querySelector("main")?.scrollTo({ top: targetScroll.current, behavior: "instant" });
+    targetScroll.current = undefined;
+  }, [area, trail]);
+  function back() {
+    if (scanGuard.current && !scanGuard.current()) return;
+    const prev = trail.at(-1);
+    if (!prev) return;
+    targetScroll.current = prev.scroll;
+    setTrail(trail.slice(0, -1));
+    setArea(prev.area);
+    onDate(prev.date);
+  }
   function show(d: string) {
     onDate(d);
-    setArea("Jornada");
+    if (area !== "Jornada") navigate("Jornada");
     setGeo(undefined);
     message("");
   }
-  function navigate(a: Area) {
-    setLibraryDate("");
+  function navigate(a: Area, replaceCurrent = false) {
+    if (a === area) return;
+    const previous = trail.findIndex((item) => item.area === a);
+    // A day's detail may sit above its originating report or receipt.
+    const next =
+      previous >= 0 && a !== "Jornada"
+        ? trail.slice(0, previous)
+        : replaceCurrent
+          ? trail
+          : [...trail, { area, date, scroll: document.querySelector("main")?.scrollTop ?? 0 }];
+    setTrail(next);
+    if (a === "Comprovantes") {
+      setLibraryVisit((n) => n + 1);
+      setLibraryScope({});
+      setLibraryDate("");
+    }
+    targetScroll.current = 0;
     setArea(a);
     message("");
     document.querySelector("main")?.scrollTo(0, 0);
@@ -174,13 +230,17 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
       message(sides[next] + " registrada às " + time + ". Você pode corrigir em Registro manual.");
   }
   const header = (
-    <div className="cal-title">
-      <h1>{area === "Jornada" ? "Ponto pessoal" : area}</h1>
-      {area !== "Jornada" && (
-        <button className="text-button" onClick={() => navigate("Jornada")}>
-          Voltar
+    <div className="time-page-heading">
+      {trail.length > 0 && (
+        <button
+          className="icon-button compact-back"
+          aria-label={"Voltar para " + (trail.at(-1)?.area === "Jornada" ? "Ponto" : trail.at(-1)?.area)}
+          onClick={back}
+        >
+          <Icon name="left" size={19} />
         </button>
       )}
+      <h1>{area === "Jornada" ? "Ponto pessoal" : area}</h1>
     </div>
   );
   const mj = journey(manual, p);
@@ -266,7 +326,7 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                       ? " · " +
                         duration(s.total) +
                         " registrados · diferença de " +
-                        (s.total - end + start) +
+                        ((s.total - end + start)>0?"+":(s.total - end + start)<0?"−":"")+ Math.abs(s.total-end+start) +
                         " min"
                       : ""}
                   </p>
@@ -408,7 +468,7 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
               </section>
             )}
             <details className="time-card">
-              <summary>Detalhes e alterações da jornada</summary>
+              <DisclosureTitle>Detalhes e alterações da jornada</DisclosureTitle>
               {(["entry", "exit"] as const).map(
                 (k) =>
                   j[k] && (
@@ -417,12 +477,7 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                     </p>
                   ),
               )}
-              {j.history.map((h, i) => (
-                <p key={i}>
-                  {new Date(h.at).toLocaleString("pt-BR")} · {h.action} {h.reason}
-                </p>
-              ))}
-              {!j.history.length && <p>Nenhuma alteração registrada.</p>}
+              <JourneyHistory history={j.history} />
               {!!t.days[date] && (
                 <button
                   className="text-button danger"
@@ -472,16 +527,22 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                   const state = !w
                     ? kind === "senac"
                       ? "Teoria"
-                      : "Livre"
-                    : d > today
-                      ? "Prevista"
-                      : issues(d, p, today, now, grouped.get(d) ?? []).length
-                        ? "Pendente"
+                      : "Sem atividade"
+                    : c.startDate && d < c.startDate
+                      ? "Anterior ao acompanhamento"
+                      : d > today
+                        ? "Futura"
                         : outside
                           ? "Fora da tolerância"
                           : st.complete
                             ? "Completa"
-                            : "Prática";
+                            : row.entry || row.exit
+                              ? "Incompleta"
+                              : st.waived
+                                ? "Dispensada"
+                                : st.problems.length
+                                  ? "Registro pendente"
+                                  : "Prevista";
                   return (
                     <button
                       key={d}
@@ -492,18 +553,8 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                     >
                       <small>{formatDate(d, { weekday: "short" }).slice(0, 3)}</small>
                       <b>{Number(d.slice(-2))}</b>
-                      <span title={state}>
-                        {
-                          {
-                            Teoria: "T",
-                            Livre: "–",
-                            Prevista: "○",
-                            Pendente: "!",
-                            "Fora da tolerância": "△",
-                            Completa: "✓",
-                            Prática: "•",
-                          }[state]
-                        }
+                      <span title={state} data-state={state}>
+                        <Icon name={weekIcons[state]} size={17} />
                       </span>
                     </button>
                   );
@@ -513,8 +564,26 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                 {shortDate(period[0])} – {shortDate(period[6])}
               </p>
               <strong>
-                {summary} de {work.length} jornadas completas
+                {summary} de {elapsedDays.length}{" "}
+                {elapsedDays.length === 1
+                  ? "jornada acompanhada concluída"
+                  : "jornadas acompanhadas concluídas"}
               </strong>
+              <small>
+                {work.length} práticas previstas · {tracked.length} no acompanhamento · {elapsedDays.length}{" "}
+                {elapsedDays.length === 1 ? "decorrida" : "decorridas"}
+              </small>
+              <details>
+                <DisclosureTitle>Legenda da semana</DisclosureTitle>
+                <ul className="week-key">
+                  {Object.entries(weekIcons).map(([label, icon]) => (
+                    <li key={label}>
+                      <Icon name={icon} size={16} />
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+              </details>
               <button
                 className="text-button"
                 onClick={() => {
@@ -522,7 +591,7 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                   setLibraryDate(date);
                 }}
               >
-                {files.length} {files.length === 1 ? "comprovante" : "comprovantes"} nesta data
+                {files.length===0?"Nenhum comprovante":files.length===1?"1 comprovante":files.length+" comprovantes"} nesta data
               </button>
             </section>
             <div className="time-card">
@@ -530,7 +599,11 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                 <button className="time-row" key={a} aria-label={a} onClick={() => navigate(a)}>
                   <span>
                     <Icon name={toolsList[a]} size={18} /> {a}
-                    {a === "Pendências" && unresolved > 0 && <small>{unresolved} dias</small>}
+                    {a === "Pendências" && unresolved > 0 && (
+                      <small>
+                        {unresolved} {unresolved === 1 ? "dia" : "dias"}
+                      </small>
+                    )}
                   </span>
                   <Icon name="right" size={15} />
                 </button>
@@ -539,9 +612,23 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
           </div>
         </div>
       ) : area === "Digitalização" ? (
-        <Scanner p={p} write={write} today={today} />
-      ) : area === "Comprovantes" ? (
-        <ReceiptLibrary initialDate={libraryDate} p={p} write={write} onDay={show} />
+        <Scanner
+          p={p}
+          write={write}
+          today={today}
+          scanGuard={scanGuard}
+          onFinish={back}
+          onDay={(d) => {
+            setTrail([]);
+            targetScroll.current = 0;
+            onDate(d);
+            setArea("Jornada");
+          }}
+          onLibrary={(ids, open) => {
+            navigate("Comprovantes", true);
+            setLibraryScope({ ids, open });
+          }}
+        />
       ) : area === "Conferência semanal" ? (
         <section className="time-card form-stack">
           <label>
@@ -554,6 +641,7 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
           </p>
           <div className="week-progress">
             <b>Conferência dos registros</b>
+            <small>Inclui horários e comprovantes existentes, inclusive retroativos.</small>
             {(() => {
               const items = period
                 .flatMap((d) => [t.days[d]?.entry, t.days[d]?.exit, ...(grouped.get(d) ?? [])])
@@ -623,11 +711,17 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
                         {proof.some((r) => r.resolution) ? " · diferença revisada" : ""}
                       </small>
                     )}
-                    {req && d <= today && (!row.entry || !row.exit) && (
-                      <button className="text-button" onClick={() => edit(d, !row.entry ? "entry" : "exit")}>
-                        Completar horário
-                      </button>
-                    )}
+                    {req &&
+                      d <= today &&
+                      (!c.startDate || d >= c.startDate || !!t.days[d]) &&
+                      (!row.entry || !row.exit) && (
+                        <button
+                          className="text-button"
+                          onClick={() => edit(d, !row.entry ? "entry" : "exit")}
+                        >
+                          Completar horário
+                        </button>
+                      )}
                     {proof.length > 0 && (
                       <button
                         className="text-button"
@@ -662,27 +756,45 @@ export function TimeScreen({ p, today, date, onDate, write, pending, error }: Pr
             Confirmar revisão da semana
           </button>
         </section>
-      ) : (
-        <TimeReport
-          key={area}
-          p={p}
-          today={today}
-          date={date}
-          now={now}
-          mode={area}
-          onDay={show}
-          onResolve={(d, issue) => {
-            if (/comprovante|divergentes|duplicidade/i.test(issue)) {
-              navigate("Comprovantes");
-              setLibraryDate(d);
-            } else {
-              show(d);
-              if (/pendente|inconsistente/i.test(issue))
-                edit(d, issue.startsWith("Entrada") ? "entry" : "exit");
-            }
-          }}
-        />
+      ) : null}
+      {(area === "Comprovantes" || trail.some((x) => x.area === "Comprovantes")) && (
+        <div hidden={area !== "Comprovantes"}>
+          <ReceiptLibrary
+            key={libraryVisit}
+            initialDate={libraryDate}
+            initialOpen={libraryScope.open}
+            ids={libraryScope.ids}
+            visible={area === "Comprovantes"}
+            p={p}
+            write={write}
+            onDay={show}
+          />
+        </div>
       )}
+      {(["Histórico", "Estatísticas", "Pendências"] as const)
+        .filter((mode) => mode === area || trail.some((x) => x.area === mode))
+        .map((mode) => (
+          <TimeReport
+            key={mode}
+            visible={area === mode}
+            p={p}
+            today={today}
+            date={date}
+            now={now}
+            mode={mode}
+            onDay={show}
+            onResolve={(d, issue) => {
+              if (/comprovante|divergentes|duplicidade/i.test(issue)) {
+                navigate("Comprovantes");
+                setLibraryDate(d);
+              } else {
+                show(d);
+                if (/pendente|inconsistente/i.test(issue))
+                  edit(d, issue.startsWith("Entrada") ? "entry" : "exit");
+              }
+            }}
+          />
+        ))}
       {msg && (
         <p role="status" className="time-feedback">
           {msg}

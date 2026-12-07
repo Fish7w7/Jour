@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   title: "Jour",
   applicationName: "Jour",
   other: { "jour-version": appPackage.version },
-  description: "Consulte a agenda de aprendizagem, as atividades e suas próximas datas.",
+  description: "Calendário de aprendizagem, datas pessoais e controle de ponto com digitalização local.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [

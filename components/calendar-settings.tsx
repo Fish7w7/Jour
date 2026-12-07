@@ -1,3 +1,4 @@
+import { DisclosureTitle } from "./disclosure-title";
 import { useState } from "react";
 import { accentColors, type Appearance } from "../lib/appearance";
 import { categories, categoryLabels, indicatorLabels, viewLabels, type CalendarPreferences, type CalendarView, type Indicator } from "../lib/calendar-preferences";
@@ -47,7 +48,7 @@ export function CalendarSettings({ value, pending, onSave }: {
       <p className="cal-indicator-help">Cada marca indica uma categoria. O contador soma os itens extras.</p>
     </fieldset>
     <details className="settings-card cal-color-settings">
-      <summary>Cores das categorias<span className="cal-palette" aria-hidden="true">{categories.map(category => <i className="cal-dot" key={category} data-category={category} />)}</span></summary>
+      <DisclosureTitle>Cores das categorias<span className="cal-palette" aria-hidden="true">{categories.map(category => <i className="cal-dot" key={category} data-category={category} />)}</span></DisclosureTitle>
       {categories.map(category => <label key={category}><span><i className="cal-dot" data-category={category} />{categoryLabels[category]}</span>
         <select value={draft.colors[category] ?? ""} onChange={e => {
           const colors = { ...draft.colors };

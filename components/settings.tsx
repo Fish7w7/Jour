@@ -1,3 +1,4 @@
+import { DisclosureTitle } from "./disclosure-title";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import appPackage from "../package.json";
 import { themes, type Appearance } from "../lib/appearance";
@@ -145,7 +146,7 @@ function About({ releases }: { releases: Release[] }) {
         {releases[0]?.notes.map((note) => <li key={note}>{note}</li>)}
       </ul>
       {releases.length > 1 && <details className="release-history">
-        <summary>Histórico de versões</summary>
+        <DisclosureTitle>Histórico de versões</DisclosureTitle>
         {releases.slice(1).map(({ title, notes }) => <div key={title}>
           <strong>{title}</strong>
           <ul className="settings-release-notes">{notes.map((note) => <li key={note}>{note}</li>)}</ul>

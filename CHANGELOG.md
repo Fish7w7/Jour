@@ -1,5 +1,43 @@
 # Histórico de versões
 
+## 1.9.1
+
+### Interface e experiência de usuário
+
+- Chevrons substituem os marcadores triangulares das seções expansíveis, com suporte a teclado e à preferência de movimento reduzido.
+- Cabeçalhos secundários com botão de retorno à esquerda. A navegação recupera o contexto da biblioteca, dos filtros e dos relatórios.
+- Detalhes dos comprovantes com foto ampliável, ações frequentes agrupadas e exclusão separada. O histórico da jornada exibe eventos relacionados em uma linha do tempo.
+- Resumo semanal com ícones, legenda e contagens de práticas previstas, acompanhadas, decorridas e concluídas. Textos e estados do módulo de ponto revisados em português brasileiro.
+
+### Digitalização de comprovantes
+
+- Confirmação após a gravação efetiva, com data, tipo, horário, classificação de tolerância e situação dos comprovantes associados.
+- A entrada e a saída podem ser digitalizadas em qualquer ordem. É possível concluir com apenas um comprovante, digitalizar o próximo ou abrir a jornada.
+- Recorte com indicação durante o arraste, ajuste fino de inclinação e trechos ampliáveis junto aos campos de data, horário e NSR.
+
+### Reconhecimento por OCR
+
+- Preparação de imagem com resolução própria para a prévia e para a leitura. O Tesseract.js pode reler seletivamente palavras, linhas ou regiões e ajustar o contraste de trechos quando necessário.
+- Extração de horários compactos e NSRs com separações e zeros à esquerda. O parser trata caracteres semelhantes em contextos identificáveis.
+- Leituras divergentes aparecem como alternativas para conferência. Quando identifica mais de um comprovante, o Jour pede que o usuário recorte apenas um documento.
+- Processamento local, disponível offline após o preparo do leitor, com confirmação manual antes de salvar.
+
+### Gerenciamento de comprovantes
+
+- Edição de data, horário, NSR e tipo. A releitura usa a fotografia original e compara o resultado com os dados salvos.
+- A correção confirmada preserva a fotografia e os horários pessoais, registra o histórico e reabre a conferência. Mudanças de data, tipo ou remoção do horário podem desassociar o comprovante mediante confirmação.
+
+### Importação em lote
+
+- Resumo com total salvo e estados de conclusão, conclusão parcial e cancelamento. Duplicidades, falhas e associações pendentes aparecem quando relevantes.
+- Mensagens específicas para limite de armazenamento, transação interrompida e armazenamento bloqueado. Itens já salvos permanecem na biblioteca e itens com erro podem ser reprocessados.
+
+### Correções gerais
+
+- Campos nativos de data e hora respeitam a largura dos cartões, com empilhamento em telas estreitas. Ajustes de responsividade e acessibilidade verificados em WebKit.
+- Resumo semanal e estatísticas usam a mesma regra para jornadas decorridas, respeitando a data de início do acompanhamento. Textos exibem datas no formato brasileiro e o seletor nativo mantém a apresentação do navegador.
+- Compatibilidade com registros e backups JSON e ZIP existentes. Os novos campos de comprovantes são opcionais e dispensam migração do IndexedDB.
+
 ## 1.9.0
 
 ### Calendário

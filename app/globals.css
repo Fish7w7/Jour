@@ -600,3 +600,28 @@ html:has(.sheet[open]) { overflow: hidden; }
 @media (prefers-reduced-transparency: reduce) {
   .tab-bar { background: var(--surface); }
 }
+
+/* Native disclosure semantics, including WebKit’s separate marker. */
+details > summary.disclosure-title {
+  display: flex; align-items: center; gap: .5rem; width: 100%;
+  min-block-size: 44px; list-style: none; cursor: pointer; font-weight: 650;
+}
+.disclosure-title::marker { content: ""; }
+.disclosure-title::-webkit-details-marker { display: none; }
+.disclosure-chevron { margin-inline-start: auto; flex: none; color: var(--muted); transition: transform .16s ease-out; }
+details[open] > .disclosure-title > .disclosure-chevron,
+[aria-expanded="true"] > .disclosure-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .disclosure-chevron { transition: none; } }
+.time-page-heading { display: flex; align-items: center; gap: .6rem; }
+.time-page-heading h1 { margin: 0; font-size: clamp(1.45rem, 5vw, 2rem); line-height: 1.2; font-weight: 730; letter-spacing: -.035em; }
+.compact-back { flex: none; border-radius: 50%; color: var(--ink); background: var(--muted-surface); }
+.form-stack, .form-columns, .form-stack fieldset, .form-stack details, .time-settings, .time-screen { min-inline-size: 0; }
+.form-stack { grid-template-columns: minmax(0,1fr); }
+.time-settings label:has(> :is(input[type=date],input[type=time],input[type=number],select)), .time-card label:has(> :is(input[type=date],input[type=time],input[type=month],input[type=number],select)), .sheet .form-columns > label { min-inline-size: 0; grid-template-columns: minmax(0,1fr); }
+.form-stack :is(input:is([type=date],[type=time],[type=month],[type=number]),select) {
+  display: block; min-inline-size: 0; max-inline-size: 100%; inline-size: 100%; box-sizing: border-box;
+}
+.form-stack input:is([type=date],[type=time],[type=month])::-webkit-date-and-time-value { min-width: 0; text-align: start; }
+.form-stack input::-webkit-datetime-edit { min-width: 0; padding: 0; }
+.form-stack label.check-row { display: flex; }
+@media (max-width: 24em) { .form-columns:not(.birthday-fields) { grid-template-columns: minmax(0,1fr); } }

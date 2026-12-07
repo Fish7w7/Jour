@@ -13,7 +13,7 @@ import {
 export const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
 export const clock = (n: number) =>
   [Math.floor(n / 60), Math.floor(n % 60)].map((v) => String(v).padStart(2, "0")).join(":");
-export const duration = (n: number) => Math.floor(n / 60) + "h " + String(n % 60).padStart(2, "0") + "min";
+export const duration = (n: number) => Math.floor(n / 60) + "h" + String(n % 60).padStart(2, "0") + "min";
 const zone = new Intl.DateTimeFormat("en-GB", {
   timeZone: "America/Sao_Paulo",
   hour: "2-digit",
@@ -83,6 +83,11 @@ export function status(date: string, j: Journey, today: string, now: string, sta
             : "Aguardando";
   return { label, complete, problems, waived, total: complete ? minutes(b!) - minutes(a!) : undefined };
 }
+export function elapsedPractice(date: string, day: Journey, today: string, now: string, startDate?: string) {
+  return (!startDate || date >= startDate) && (date < today || (date === today &&
+    (minutes(now) > minutes(day.shift.end) + day.shift.late || status(date, day, today, now).complete)));
+}
+
 export function changeDay(t: Tracker, date: string, j: Journey, action: string, reason = "") {
   const reviews = { ...t.reviews };
   delete reviews[monday(date)];

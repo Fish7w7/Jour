@@ -1,3 +1,4 @@
+import { DisclosureTitle } from "./disclosure-title";
 import { useState } from "react";
 import { DateSwitch } from "./sheets";
 import {
@@ -38,9 +39,9 @@ export function ShiftFields({ value, onChange }: { value: Shift; onChange: (v: S
     </div>
   );
 }
-import { saoPauloToday } from "../lib/dates";
+import { brDate,saoPauloToday } from "../lib/dates";
 import { schedule } from "../lib/schedule";
-export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTracker; pending: boolean }) {
+export function TimeSettings({ t, write, pending, beforeDisable }: { beforeDisable:()=>boolean; t: Tracker; write: WriteTracker; pending: boolean }) {
   const [c, set] = useState<TimeConfig>(t.config),
     [date, setDate] = useState(""),
     [ex, setEx] = useState(c.shift),
@@ -77,6 +78,7 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
       className="form-stack time-settings"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (!c.enabled && !beforeDisable()) return;
         if (!shiftSchema.safeParse(c.shift).success)
           return message("A saída prevista deve ocorrer depois da entrada.");
         if (
@@ -135,17 +137,17 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
             </label>
           )}
           <small>
-            Essa data define as pendências e os índices. Registros anteriores continuam no histórico.
+            Pendências e índices a partir de {brDate(c.startDate ?? today)}. Registros anteriores continuam no histórico.
           </small>
         </section>
       )}
       <details open>
-        <summary>Jornada prevista</summary>
+        <DisclosureTitle>Jornada prevista</DisclosureTitle>
         <ShiftFields value={c.shift} onChange={(shift) => patch({ shift })} />
         <p>Os registros guardam a previsão e a tolerância vigentes no momento da criação.</p>
       </details>
       <details>
-        <summary>Exceções por data</summary>
+        <DisclosureTitle>Exceções por data</DisclosureTitle>
         <label>
           Data da exceção
           <input
@@ -177,12 +179,12 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
               patch({ exceptions });
             }}
           >
-            {d} · {s.start}–{s.end} · Remover
+            {brDate(d)} · {s.start}–{s.end} · Remover
           </button>
         ))}
       </details>
       <details>
-        <summary>Lembretes de ponto</summary>
+        <DisclosureTitle>Lembretes de ponto</DisclosureTitle>
         <p>
           Ative Web Push em Notificações. O serviço recebe horários previstos, opções de aviso, datas de
           conferência e quais avisos suprimir. Após sincronização, a desativação remove o plano de ponto.
@@ -229,7 +231,7 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
         </label>
       </details>
       <details>
-        <summary>Assistência por localização</summary>
+        <DisclosureTitle>Assistência por localização</DisclosureTitle>
         <p>
           A consulta ocorre ao tocar em verificar, com o Jour aberto. O iPhone bloqueado ou o PWA fechado não
           monitora aproximações. Os lembretes por horário funcionam independentemente do GPS.
@@ -299,7 +301,7 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
         </button>
       </details>
       <details>
-        <summary>Comprovantes e armazenamento</summary>
+        <DisclosureTitle>Comprovantes e armazenamento</DisclosureTitle>
         <div className="date-option-card">
           {toggle("images", "Incluir fotos ao exportar backup")}
           {toggle("grayscale", "Preparar imagens em escala de cinza")}
@@ -343,7 +345,7 @@ export function TimeSettings({ t, write, pending }: { t: Tracker; write: WriteTr
         onClick={async () => {
           if (
             confirm("Apagar todos os registros, fotos, conferências e ajustes de ponto deste dispositivo?") &&
-            (await write(() => structuredClone(emptyTracker)))
+            beforeDisable() && (await write(() => structuredClone(emptyTracker)))
           ) {
             set(emptyTracker.config);
             message("Dados de ponto apagados.");

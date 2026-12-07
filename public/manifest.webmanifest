@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Jour",
   "short_name": "Jour",
-  "description": "Calendário de aprendizagem, datas pessoais e controle de ponto opcional.",
+  "description": "Calendário de aprendizagem, datas pessoais e controle de ponto com digitalização local.",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",

@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from "react";
+import type { Worker } from "tesseract.js";
+import { brDate } from "../lib/dates";
+import { imageDefaults, openOCR } from "../lib/slip-image";
+import { readThermal, uniqueValue, fieldTitles, type Field, type ProofReading } from "../lib/slip-ocr";
+import { DisclosureTitle } from "./disclosure-title";
+
+export function useProofReader() {
+  const engine = useRef<Worker | undefined>(undefined);
+  const opening = useRef<Promise<Worker> | undefined>(undefined);
+  const active = useRef<AbortController | undefined>(undefined);
+  const mounted = useRef(true);
+  const [reading, setReading] = useState<ProofReading>(),
+    [busy, setBusy] = useState(false),
+    [stage, setStage] = useState(""),
+    [percent, setPercent] = useState(0);
+  function release() {
+    const controller = active.current;
+    active.current = undefined;
+    controller?.abort();
+    void engine.current?.terminate();
+    engine.current = undefined;
+  }
+  function cancel() {
+    release();
+    setBusy(false);
+  }
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      release();
+    };
+  }, []);
+  async function run(file: Blob, opts: typeof imageDefaults) {
+    if (active.current || !mounted.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    const check = () => {
+      if (controller.signal.aborted) throw new DOMException("Cancelado", "AbortError");
+    };
+    setBusy(true);
+    setPercent(0);
+    setStage("Preparando leitor");
+    async function recognize() {
+      if (!engine.current) {
+        opening.current ??= openOCR((n, status) => {
+          if (active.current && status === "recognizing text") setPercent(n);
+        })
+          .then((w) => {
+            if (active.current && mounted.current) engine.current = w;
+            else void w.terminate();
+            return w;
+          })
+          .finally(() => {
+            opening.current = undefined;
+          });
+        await opening.current;
+      }
+      check();
+      return readThermal(engine.current!, file, opts, check, (s) => {
+        check();
+        setStage(s);
+        setPercent(0);
+      });
+    }
+    // A terminated Tesseract job may never post a final message. Settle the UI immediately.
+    const aborted = new Promise<undefined>((resolve) =>
+      controller.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+    );
+    try {
+      const next = await Promise.race([recognize(), aborted]);
+      if (!next || controller.signal.aborted) return;
+      setReading(next);
+      return next;
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        release();
+        setBusy(false);
+        throw e;
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = undefined;
+        setBusy(false);
+      }
+    }
+  }
+  return { reading, clear: () => setReading(undefined), run, busy, stage, percent, cancel };
+}
+function Evidence({ image, label }: { image: Blob; label: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const src = URL.createObjectURL(image);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [image]);
+  return url ? (
+    <a
+      className="ocr-excerpt"
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={"Ampliar " + label + " em nova aba"}
+    >
+      <img alt={label} src={url} />
+    </a>
+  ) : null;
+}
+
+type Values = Record<Field, string>;
+export function ReadingFields({
+  reading,
+  values,
+  onChange,
+  previous,
+}: {
+  reading?: ProofReading;
+  values: Values;
+  onChange: (key: Field, value: string) => void;
+  previous?: Values;
+}) {
+  const display = (key: Field, value: string) => (key === "date" && value ? brDate(value) : value);
+  function field(key: Field) {
+    const title = fieldTitles[key],
+      records = reading?.values[key] ?? [];
+    const choices = [...new Set(records.map((r) => r.value))];
+    const original = reading?.crops[key],
+      value = values[key],
+      identified = reading ? uniqueValue(reading, key) : "";
+    const state =
+      choices.length > 1 && (!value || choices.includes(value))
+        ? "Leituras divergentes"
+        : value && value !== identified && (!previous || previous[key] !== value)
+          ? "Corrigido manualmente"
+          : !identified
+            ? "Não identificado"
+            : reading?.uncertain[key]
+              ? "Necessita conferência"
+              : "Reconhecido";
+    const label =
+      key === "date" ? "Data confirmada" : key === "time" ? "Horário confirmado" : "NSR (opcional)";
+    return (
+      <section className="ocr-field" key={key}>
+        <header>
+          <strong>{title}</strong>
+          {reading && <small>{state}</small>}
+        </header>
+        {original && <Evidence image={original.original} label={title + " no original"} />}
+        {previous && <p>Salvo · {display(key, previous[key]) || "Não informado"}</p>}
+        {choices.length > 1 ? (
+          <div className="ocr-conflict">
+            <p>
+              Confira {key === "time" ? "o horário" : key === "date" ? "a data" : "o NSR"} impresso ou informe
+              outro valor.
+            </p>
+            {choices.map((v) => (
+              <button
+                type="button"
+                key={v}
+                className="secondary-button"
+                aria-pressed={v === value}
+                onClick={() => onChange(key, v)}
+              >
+                {display(key, v)} · {records.find((r) => r.value === v)?.source}
+              </button>
+            ))}
+          </div>
+        ) : (
+          reading && <p>Leitura · {display(key, identified) || "Não identificado"}</p>
+        )}
+        <label>
+          {label}
+          <input
+            type={key === "date" ? "date" : key === "time" ? "time" : "text"}
+            inputMode={key === "nsr" ? "numeric" : undefined}
+            maxLength={key === "nsr" ? 20 : undefined}
+            value={value}
+            onChange={(e) => onChange(key, e.target.value)}
+          />
+        </label>
+      </section>
+    );
+  }
+  return (
+    <div className="ocr-review">
+      {reading?.multiple && (
+        <p className="time-notice">
+          Mais de um comprovante na imagem. Recorte apenas um documento e repita a leitura.
+        </p>
+      )}
+      {reading?.quality.map((q) => (
+        <p className="time-notice" key={q}>
+          {q}
+        </p>
+      ))}
+      <div className="ocr-priority">
+        {field("date")}
+        {field("time")}
+      </div>
+      <details>
+        <DisclosureTitle>
+          <span>Identificação do comprovante</span>
+          {reading && !reading.values.nsr.length && <small>NSR não identificado</small>}
+        </DisclosureTitle>
+        {field("nsr")}
+      </details>
+      {reading && (
+        <details>
+          <DisclosureTitle>Detalhes da leitura</DisclosureTitle>
+          <p>Confiança geral da leitura inicial · {Math.round(reading.confidence)}%</p>
+          {(["date", "time", "nsr"] as const).map(
+            (k) =>
+              reading.crops[k]?.processed && (
+                <figure key={k}>
+                  <figcaption>{fieldTitles[k]} · trecho processado</figcaption>
+                  <Evidence image={reading.crops[k]!.processed!} label={fieldTitles[k] + " processado"} />
+                </figure>
+              ),
+          )}
+        </details>
+      )}
+    </div>
+  );
+}

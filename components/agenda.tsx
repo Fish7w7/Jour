@@ -5,7 +5,7 @@ import { resolveAppearance, type Appearance } from "../lib/appearance";
 import { annualDate, capitalize, formatDate, saoPauloToday, week } from "../lib/dates";
 import { notificationDefaults } from "../lib/notifications";
 import { agendaDay, defaultDatePreference, defaultPreferences, nextCommitment, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
-import { readPreferences, savePreferences } from "../lib/storage";
+import { storageMessage, readPreferences, savePreferences } from "../lib/storage";
 import { usePwa } from "../lib/use-pwa";
 import { usePush } from "../lib/use-push";
 import { BackupPanel } from "./backup-panel";
@@ -111,7 +111,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
       if (close) setOverlay(undefined);
       return true;
     } catch (e) {
-      setStorageError(e instanceof Error && !(e instanceof DOMException)?e.message:"Não foi possível salvar. Confira o espaço disponível e tente novamente.");
+      setStorageError(storageMessage(e));
       return false;
     } finally {
       savingRef.current = false;
@@ -135,7 +135,9 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     }
   }
 
+  const scanGuard = useRef<(() => boolean) | null>(null);
   function navigate(target: Tab) {
+    if (target !== tab && scanGuard.current && !scanGuard.current()) return;
     if (target === "today") setWeekDate(undefined);
     setTab(target);
     mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
@@ -300,7 +302,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
           } else if (item.source === "important") setOverlay({ kind: "important", date: item.date, title: item.title });
           else setOverlay({ kind: "override", date: item.date });
         }} />}
-      {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
+      {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen scanGuard={scanGuard} today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
       {tab === "dates" && <DatesView today={today} important={important} preferences={preferences}
         onDate={(item) => setOverlay({ kind: "important", ...item })} onBirthday={(birthday) => setOverlay({ kind: "birthday", birthday })} />}
     </main>
@@ -314,7 +316,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
       onAppearancePreview={setAppearancePreview} pending={blocked || push.busy} pwa={pwa} push={push} releases={releases}
       error={storageError} onClose={closeOverlay}
       onAppearanceSave={(value) => persist((current) => ({ ...current, ...value }), false)}
-      tracking={<TimeSettings t={preferences.tracking??emptyTracker} write={writeTracker} pending={blocked}/>}
+      tracking={<TimeSettings beforeDisable={()=>scanGuard.current?.() ?? true} t={preferences.tracking??emptyTracker} write={writeTracker} pending={blocked}/>}
       calendar={<CalendarSettings value={preferences.calendar ?? calendarDefaults} pending={blocked} onSave={saveCalendar} />}
       notifications={<NotificationPanel push={push} online={pwa.online} pending={blocked} settings={preferences.notifications}
         onSave={(updates) => void persist((current) => ({
@@ -322,6 +324,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
         }), false)} />}
       backup={<BackupPanel today={today} preferences={preferences} pending={blocked}
         onImport={async (imported,photos,merge) => {
+          if (scanGuard.current && !scanGuard.current()) return false;
           const success = await persist(current=>{
             if(JSON.stringify(current)!==JSON.stringify(preferences))throw Error("Os dados mudaram durante a revisão. Reabra o backup antes de restaurar.");
             return merge?mergeBackup(current,imported):imported;
