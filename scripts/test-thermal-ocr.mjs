@@ -241,7 +241,7 @@ try {
     await page.getByText(/A gravação falhou/).waitFor();
     await click("Pular imagem");
     await page.getByText("Importação parcialmente concluída", { exact: true }).waitFor();
-    await page.getByText("1 de 2 imagens salvas", { exact: true }).waitFor();
+    await page.getByText("1 de 2 comprovantes salvos · 1 fotografia mantida", { exact: true }).waitFor();
     await shot("lote-parcial");
     await click("Reprocessar imagens com erro");
     await manual("17:08", "exit");

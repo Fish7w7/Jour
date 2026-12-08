@@ -153,11 +153,11 @@ test("backup restaura dados locais, omite credenciais e rejeita esquemas inváli
 test("backup preserva a aparência e aceita o esquema anterior sem enviá-la no plano de avisos", () => {
   const old = readBackup(exportBackup(defaultPreferences), "2026-11-05");
   assert.deepEqual(resolveAppearance(old), appearanceDefaults);
-  const preferences = { ...defaultPreferences, theme: "dark", accent: "sage", cardStyle: "horizon" };
+  const preferences = { ...defaultPreferences, theme: "dark", accent: "sage", cardStyle: "horizon", density: "compact" };
   const restored = readBackup(exportBackup(preferences), "2026-11-05");
-  assert.deepEqual(resolveAppearance(restored), { theme: "dark", accent: "sage", cardStyle: "horizon" });
+  assert.deepEqual(resolveAppearance(restored), { theme: "dark", accent: "sage", cardStyle: "horizon", density: "compact" });
   assert.deepEqual(pushPlan(restored), pushPlan(defaultPreferences));
-  for (const invalid of [{ accent: "toString" }, { accent: null }, { cardStyle: "unknown" }, { cardStyle: false }]) {
+  for (const invalid of [{ accent: "toString" }, { accent: null }, { cardStyle: "unknown" }, { cardStyle: false }, { density: "unknown" }, { density: null }]) {
     assert.throws(() => readBackup(exportBackup({ ...preferences, ...invalid }), "2026-11-05"), /backup válido/);
   }
 });

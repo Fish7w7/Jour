@@ -1,0 +1,103 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { calendarLookup, shiftPeriod, simultaneous, type CalendarItem } from "../lib/calendar";
+import { capitalize, countdown, longDate, shortDate } from "../lib/dates";
+import { agendaDay, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
+import { activityMoment, birthdayOccurrences, contractStatus, nextRoutine, relativeDay, shortDuration, todayTracking, type TrackingTarget } from "../lib/today";
+import { timeNow } from "../lib/time-tracking";
+import type { Appearance } from "../lib/appearance";
+import { useCivilMinute } from "./civil-clock";
+import { DateHeading, Hero, SectionHeading, WeekStrip, type Entry } from "./schedule-views";
+import { Button } from "./ui";
+import { RoutineRow } from "./routine-row";
+import { Icon } from "./icon";
+
+type ImportantDate = ReturnType<typeof upcomingDates>[number];
+
+export function TodayView({ active = true, today, date, onSelect, preferences, style, onDetails, onItem, onCreate, onTracking, onDates, onImportant, onBirthday, notices }: {
+  active?: boolean; today: string; date: string; onSelect: (date: string) => void; preferences: Preferences; style: Appearance["cardStyle"];
+  onDetails: (date: string) => void; onItem: (item: CalendarItem) => void; onCreate: (date: string) => void;
+  onTracking: (date: string, target: TrackingTarget) => void; onDates: () => void;
+  onImportant: (item: ImportantDate) => void; onBirthday: (birthday: Birthday) => void; notices?: ReactNode;
+}) {
+  const { birthdays, overrides, dates, personalEvents } = preferences;
+  const lookup = useMemo(() => calendarLookup({ birthdays, overrides, dates, personalEvents }), [birthdays, overrides, dates, personalEvents]);
+  const entry = agendaDay(date, overrides);
+  const items = lookup(date), simultaneousIds = simultaneous(items);
+  const favorite = upcomingDates(today).find(item => dates[item.title]?.favorite);
+  const birthday = birthdayOccurrences(birthdays, today)[0];
+  const contract = contractStatus(today);
+  return <div className="routine-page">
+    <DateHeading today={today} date={date} onReset={() => onSelect(today)} />
+    <div className="routine-layout">
+      <WeekStrip selected={date} today={today} lookup={day => agendaDay(day, overrides)} items={lookup}
+        onSelect={onSelect} onMove={step => onSelect(shiftPeriod(date, "week", step))} />
+      <LiveRoutine active={active} key={date === today ? "live" : "static"} entry={entry} today={today} preferences={preferences} style={style}
+        lookup={lookup} onDetails={onDetails} onItem={onItem} onTracking={onTracking} />
+      <section className="routine-program" aria-label="Programação do dia">
+        <SectionHeading title="Programação do dia">
+          <Button variant="text" aria-haspopup="dialog" onClick={e => { e.currentTarget.focus(); onCreate(date); }}><Icon name="plus" size={17} /> Adicionar</Button>
+        </SectionHeading>
+        {items.length ? <ul className="routine-list date-reveal" key={date}>{items.map(item =>
+          <li key={item.id}><RoutineRow item={item} simultaneous={simultaneousIds.has(item.id)} onOpen={onItem} /></li>
+        )}</ul> : <p className="muted">Nenhum item na programação deste dia.</p>}
+      </section>
+      <section className="routine-milestones" aria-label="Marcos e datas">
+        <SectionHeading title="Marcos e datas"><Button variant="text" onClick={onDates}>Ver Datas <Icon name="right" size={15} /></Button></SectionHeading>
+        <ul className="routine-list">
+          <li><Milestone icon="flag" name="Contrato" value={contract.label === "Em vigência" ? contract.days + (contract.days === 1 ? " dia corrido restante" : " dias corridos restantes") : contract.label} onOpen={onDates} /></li>
+          {favorite && <li><Milestone icon="dates" name={favorite.title} value={countdown(today, favorite.date)} onOpen={() => onImportant(favorite)} /></li>}
+          {birthday && <li><Milestone icon="gift" name={birthday.birthday.name} value={countdown(today, birthday.date)} onOpen={() => onBirthday(birthday.birthday)} /></li>}
+        </ul>
+      </section>
+      {notices && <div className="routine-notices">{notices}</div>}
+    </div>
+  </div>;
+}
+
+function LiveRoutine({ active, entry, today, preferences, style, lookup, onDetails, onItem, onTracking }: {
+  active: boolean; entry: Entry; today: string; preferences: Preferences; style: Appearance["cardStyle"]; lookup: (date: string) => CalendarItem[];
+  onDetails: (date: string) => void; onItem: (item: CalendarItem) => void; onTracking: (date: string, target: TrackingTarget) => void;
+}) {
+  const [now, setNow] = useState<string>();
+  const { date } = entry.event;
+  useCivilMinute(at => setNow(timeNow(at)), active && date === today);
+  const moment = now && activityMoment(entry, today, now);
+  const tracking = (now || date !== today) ? todayTracking(preferences, date, today, now ?? "00:00") : undefined;
+  const departure = preferences.notifications?.departure, official = entry.official;
+  const departureTime = date === today && departure?.enabled && official &&
+    (official.kind === "hospital" || official.kind === "senac") ? departure[official.kind] : undefined;
+  const next = nextRoutine(date, today, now, preferences, lookup);
+  return <>
+    <Hero entry={entry} style={style} moment={moment ? moment.label : undefined} departure={departureTime && now && now <= departureTime ? departureTime : undefined}
+      onDetails={() => onDetails(date)} />
+    {tracking && <section className="routine-punch" aria-label="Ponto pessoal" data-warning={tracking.problems.length ? true : undefined}>
+      <div className="routine-punch-header">
+        <span className="tile blue"><Icon name="punch" size={19} /></span>
+        <div><h2>Ponto pessoal</h2><strong>{tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
+        <Button variant="text" onClick={event => { event.currentTarget.focus(); onTracking(date, tracking.target); }}>{tracking.action} <Icon name="right" size={15} /></Button>
+      </div>
+      <dl className="routine-punch-facts">
+        <div><dt>Entrada</dt><dd>{tracking.j.entry?.time ?? "—"}</dd></div>
+        <div><dt>Saída</dt><dd>{tracking.j.exit?.time ?? "—"}</dd></div>
+        <div><dt>{tracking.s.total !== undefined ? "Duração" : tracking.remaining !== undefined ? "Até a saída" : "Previsão de ponto"}</dt>
+          <dd>{tracking.s.total !== undefined ? shortDuration(tracking.s.total) : tracking.remaining !== undefined
+            ? shortDuration(tracking.remaining) : tracking.j.shift.start + "–" + tracking.j.shift.end}</dd></div>
+      </dl>
+      {!!tracking.problems.length && <p className="routine-punch-warning"><Icon name="alert" size={16} />{tracking.problems.join(" · ")}</p>}
+    </section>}
+    <section className="routine-next" aria-label={date === today ? "Próximo compromisso" : "Depois desta data"}>
+      <SectionHeading title={date === today ? "Próximo compromisso" : "Depois desta data"} />
+      {next ? <div className="routine-next-card">
+        <time dateTime={next.date}>{date === today && next.date === today ? "Hoje, mais tarde" : date === today ? <>{relativeDay(date, next.date)} <span>· {longDate(next.date)}</span></> :
+          capitalize(longDate(next.date))}</time>
+        <RoutineRow item={next} onOpen={onItem} />
+      </div> : <p className="muted">Nenhum compromisso futuro agendado.</p>}
+    </section>
+  </>;
+}
+
+function Milestone({ icon, name, value, onOpen }: { icon: "flag" | "dates" | "gift"; name: string; value: string; onOpen: () => void }) {
+  return <button type="button" className="routine-milestone" onClick={e => { e.currentTarget.focus(); onOpen(); }}>
+    <Icon name={icon} size={18} /><span><strong>{name}</strong><small>{value}</small></span><Icon name="right" size={15} />
+  </button>;
+}

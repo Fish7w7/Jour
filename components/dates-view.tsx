@@ -1,12 +1,15 @@
+import { useBackStep } from "./app-back";
 import { useEffect, useRef, useState } from "react";
-import { capitalize, countdown, formatDate, longDate, monthLabel, nextAnnual, remaining, shortDate } from "../lib/dates";
-import { contractProgress, schedule, type Birthday, type Preferences, type upcomingDates } from "../lib/schedule";
+import { capitalize, countdown, formatDate, longDate, monthLabel, shortDate } from "../lib/dates";
+import { type Birthday, type Preferences, type upcomingDates } from "../lib/schedule";
 import { Icon } from "./icon";
-import { contractCountdown, Progress } from "./schedule-views";
+import { birthdayOccurrences, contractStatus, dateSearch } from "../lib/today";
+import { Progress } from "./schedule-views";
 
 type ImportantDate = ReturnType<typeof upcomingDates>[number];
 type DateListProps = {
   today: string;
+  showFavorite?: boolean;
   items: ImportantDate[];
   datePreferences: Preferences["dates"];
   onDate: (item: ImportantDate) => void;
@@ -39,6 +42,7 @@ export function DatesView({ today, important, preferences, onDate, onBirthday }:
     }
   }, [showAllDates]);
 
+  useBackStep(showAllDates, () => changeView(false));
   function changeView(allDates: boolean) {
     if (allDates) overviewScroll.current = allDatesButton.current?.closest("main")?.scrollTop ?? 0;
     changedView.current = true;
@@ -56,46 +60,46 @@ export function DatesView({ today, important, preferences, onDate, onBirthday }:
     <DateDirectory today={today} items={important} datePreferences={preferences.dates} onDate={onDate} />
   </>;
 
+  const favorites = important.filter(item => preferences.dates[item.title]?.favorite);
+  const upcoming = important.filter(item => !preferences.dates[item.title]?.favorite);
   return <>
-    <div className="page-heading">
-      <p className="eyebrow">Marcos e celebrações</p>
-      <h1>Datas</h1>
-    </div>
+    <div className="page-heading routine-heading dates-heading"><h1 tabIndex={-1}>Datas</h1></div>
     <div className="dates-layout">
-      <ContractOverview today={today} />
-      <Birthdays today={today} birthdays={preferences.birthdays} onBirthday={onBirthday} />
+      <div className="dates-personal">
+        <ContractOverview today={today} />
+        {favorites.length > 0 && <section className="date-favorites" aria-labelledby="favorite-dates-title">
+          <div className="dates-section-heading"><h2 id="favorite-dates-title"><Icon name="dates" size={19} /> Favoritas</h2></div>
+          <ImportantDateList today={today} showFavorite={false} items={favorites.slice(0, previewCount)} datePreferences={preferences.dates} onDate={onDate} />
+          {favorites.length > previewCount && <p className="muted">Mais {favorites.length - previewCount} em Todas as datas.</p>}
+        </section>}
+        <Birthdays today={today} birthdays={preferences.birthdays} onBirthday={onBirthday} />
+      </div>
       <section className="upcoming-dates" aria-labelledby="upcoming-dates-title">
         <div className="dates-section-heading">
-          <h2 id="upcoming-dates-title">Próximas datas</h2>
+          <h2 id="upcoming-dates-title" tabIndex={-1}>Próximas datas</h2>
           {important.length > 0 && <button ref={allDatesButton} type="button" className="text-button" onClick={() => changeView(true)}>
             Ver todas <Icon name="right" size={15} />
           </button>}
         </div>
-        {important.length > 0 ?
-          <ImportantDateList today={today} items={important.slice(0, previewCount)} datePreferences={preferences.dates} onDate={onDate} /> :
-          <p className="dates-empty-message muted">Nenhuma data importante por enquanto.</p>}
+        {upcoming.length ? <MonthGroups today={today} items={upcoming.slice(0, 6)} datePreferences={preferences.dates} onDate={onDate} /> :
+          <p className="dates-empty-message muted">{favorites.length ? "As próximas ocorrências estão em Favoritas." : "Nenhuma data importante por enquanto."}</p>}
       </section>
     </div>
   </>;
 }
 
 function ContractOverview({ today }: { today: string }) {
-  const days = remaining(today, schedule.contract.end);
-  const elapsed = Math.round(contractProgress(today) * 100);
-
+  const { days, elapsed, start, end, label } = contractStatus(today);
   return <section className="contract-overview" aria-labelledby="contract-title">
-    <h2 id="contract-title"><Icon name="flag" size={18} /> Acompanhamento do contrato</h2>
-    <p className="contract-count">
-      {days > 0 ? <><strong>{days}</strong> <span>{days === 1 ? "dia restante" : "dias restantes"}</span></> :
-        <strong>{contractCountdown(today)}</strong>}
-    </p>
+    <div className="contract-heading"><h2 id="contract-title"><Icon name="flag" size={18} /> Contrato de aprendizagem</h2><span>{label}</span></div>
+    <p className="contract-count"><strong>{days}</strong> <span>{days === 1 ? "dia corrido restante" : "dias corridos restantes"}</span></p>
     <div className="contract-track">
       <div className="contract-progress-label"><span>Tempo de contrato decorrido</span><strong>{elapsed}%</strong></div>
       <Progress today={today} />
     </div>
     <dl className="contract-dates">
-      <div><dt>Início</dt><dd><time dateTime={schedule.contract.start}>{contractDate(schedule.contract.start)}</time></dd></div>
-      <div><dt>Término</dt><dd><time dateTime={schedule.contract.end}>{contractDate(schedule.contract.end)}</time></dd></div>
+      <div><dt>Início</dt><dd><time dateTime={start}>{contractDate(start)}</time></dd></div>
+      <div><dt>Término</dt><dd><time dateTime={end}>{contractDate(end)}</time></dd></div>
     </dl>
   </section>;
 }
@@ -104,34 +108,40 @@ function Birthdays({ today, birthdays, onBirthday }: {
   today: string; birthdays: Birthday[]; onBirthday: (birthday?: Birthday) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const entries = birthdays.map((birthday) => ({
-    birthday, date: nextAnnual(today, birthday.month, birthday.day),
-  })).sort((a, b) => a.date.localeCompare(b.date));
-
+  const [query, setQuery] = useState("");
+  const entries = birthdayOccurrences(birthdays, today);
+  const filtered = expanded ? entries.filter(({ birthday }) => dateSearch(birthday.name).includes(dateSearch(query))) : entries;
   return <section className="dates-birthdays" aria-labelledby="birthdays-title">
     <div className="dates-section-heading">
       <h2 id="birthdays-title">Aniversários</h2>
-      <button type="button" className="text-button birthday-add" onClick={() => onBirthday()}>
+      <button type="button" className="text-button birthday-add" aria-haspopup="dialog" onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        onBirthday();
+      }}>
         <Icon name="plus" size={17} /> Adicionar
       </button>
     </div>
     {entries.length ? <>
+      {expanded && entries.length >= 8 && <label className="dates-search"><Icon name="search" size={18} /><input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar aniversário" aria-label="Buscar aniversário" /></label>}
       <ul className="birthday-list" id="birthday-list" role="list">
-        {entries.slice(0, expanded ? entries.length : previewCount).map(({ birthday, date }) => {
-          const age = birthday.year === undefined ? null : Number(date.slice(0, 4)) - birthday.year;
-          return <li key={birthday.id}>
-            <button type="button" className="birthday-row" onClick={() => onBirthday(birthday)}>
+        {filtered.slice(0, expanded ? filtered.length : previewCount).map(({ birthday, date, age }) => {
+          return <li key={birthday.id} data-today={date === today || undefined}>
+            <button type="button" className="birthday-row" aria-haspopup="dialog" onClick={event => {
+              event.currentTarget.focus({ preventScroll: true });
+              onBirthday(birthday);
+            }}>
               <span className="birthday-gift"><Icon name="gift" size={19} /></span>
               <span className="dates-row-copy">
                 <strong>{birthday.name}</strong>
-                <span><time dateTime={date}>{shortDate(date)}</time>{age !== null && ` · ${age} ${age === 1 ? "ano" : "anos"}`}</span>
+                <span><time dateTime={date}>{shortDate(date)}</time>{age !== undefined && ` · ${age} ${age === 1 ? "ano" : "anos"}`}</span>
               </span>
-              <span className="dates-countdown">{countdown(today, date)}</span>
+              <span className="dates-countdown">{date === today ? "Hoje" : countdown(today, date)}</span>
               <Icon name="right" size={15} />
             </button>
           </li>;
         })}
       </ul>
+      {!filtered.length && <p className="muted">Nenhum aniversário encontrado.</p>}
       {entries.length > previewCount && <button type="button" className="text-button birthday-more"
         aria-expanded={expanded} aria-controls="birthday-list" onClick={() => setExpanded(!expanded)}>
         {expanded ? "Mostrar menos" : `Ver todos os ${entries.length} aniversários`} <Icon name="down" size={16} className="disclosure-chevron" />
@@ -144,17 +154,20 @@ function Birthdays({ today, birthdays, onBirthday }: {
   </section>;
 }
 
-function ImportantDateList({ today, items, datePreferences, onDate }: DateListProps) {
+function ImportantDateList({ today, items, datePreferences, onDate, showFavorite = true }: DateListProps) {
   return <ul className="important-dates-list" role="list">
     {items.map((item) => <li key={item.title}>
-      <button type="button" className="important-date-row" onClick={() => onDate(item)}>
+      <button type="button" className="important-date-row" aria-haspopup="dialog" onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        onDate(item);
+      }}>
         <time className="important-day" dateTime={item.date}>
           <span className="sr-only">{longDate(item.date)}</span>
           <strong aria-hidden="true">{Number(item.date.slice(-2))}</strong>
           <span aria-hidden="true">{formatDate(item.date, { month: "short" }).replace(".", "")}</span>
         </time>
         <span className="important-name">{item.title}
-          {datePreferences[item.title]?.favorite && <span className="important-favorite">
+          {showFavorite && datePreferences[item.title]?.favorite && <span className="important-favorite">
             <Icon name="dates" size={15} /><span className="sr-only">Favorita</span>
           </span>}
         </span>
@@ -166,6 +179,24 @@ function ImportantDateList({ today, items, datePreferences, onDate }: DateListPr
 }
 
 function DateDirectory({ today, items, datePreferences, onDate }: DateListProps) {
+  const [query, setQuery] = useState("");
+  const [favorites, setFavorites] = useState(false);
+  const matches = items.filter(item => (!favorites || datePreferences[item.title]?.favorite) &&
+    dateSearch(item.title + " " + monthLabel(item.date)).includes(dateSearch(query)));
+  return <div className="dates-directory">
+    <div className="dates-directory-controls">
+      <label className="dates-search"><Icon name="search" size={18} />
+        <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nome ou mês" aria-label="Buscar por nome ou mês" />
+      </label>
+      <button className="secondary-button" type="button" aria-pressed={favorites} onClick={() => setFavorites(!favorites)}><Icon name="dates" size={16} /> Favoritas</button>
+    </div>
+    <p className="sr-only" role="status">{matches.length} resultados</p>
+    {matches.length ? <MonthGroups today={today} items={matches} datePreferences={datePreferences} onDate={onDate} /> :
+      <p className="muted">Nenhuma data encontrada.</p>}
+  </div>;
+}
+
+function MonthGroups({ today, items, datePreferences, onDate }: DateListProps) {
   const groups = new Map<string, ImportantDate[]>();
   for (const item of items) {
     const month = item.date.slice(0, 7);
@@ -174,7 +205,7 @@ function DateDirectory({ today, items, datePreferences, onDate }: DateListProps)
     else groups.set(month, [item]);
   }
 
-  return <div className="dates-directory">
+  return <div className="dates-months">
     {[...groups].map(([month, dates]) => <section className="dates-month" key={month} aria-labelledby={`dates-${month}`}>
       <h2 id={`dates-${month}`}>{capitalize(monthLabel(dates[0].date))}</h2>
       <ImportantDateList today={today} items={dates} datePreferences={datePreferences} onDate={onDate} />

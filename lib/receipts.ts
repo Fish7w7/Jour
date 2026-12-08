@@ -99,14 +99,22 @@ export function suggestSide(time: string, j: Journey): Side | "" {
 export function duplicates(rows: Receipt[], hash: string, date: string, time: string, nsr: string) {
   return rows.filter(
     (r) =>
-      r.hash === hash ||
+      r.hash === hash || r.attachedImage?.hash === hash ||
       (!!nsr && r.date === date && r.nsr === nsr) ||
       (!!time && r.date === date && r.time === time && (!nsr || !r.nsr || r.nsr === nsr)),
   );
 }
-export async function fingerprint(blob: Blob) {
-  const bytes = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+// A Blob is immutable. Share its validated digest across review, backup import and commit.
+const digests = new WeakMap<Blob, Promise<string>>();
+export function fingerprint(blob: Blob): Promise<string> {
+  let digest = digests.get(blob);
+  if (!digest) {
+    digest = blob.arrayBuffer().then(bytes => crypto.subtle.digest("SHA-256", bytes))
+      .then(bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join(""))
+      .catch(error => { digests.delete(blob); throw error; });
+    digests.set(blob, digest);
+  }
+  return digest;
 }
 
 export function compareReading(first: string, second: string) {

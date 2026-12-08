@@ -1,4 +1,5 @@
 import { monday } from "./dates.ts";
+import { currentImage } from "./receipt-storage.ts";
 import { exportBackup, readBackup } from "./backup.ts";
 import { readPhoto } from "./storage.ts";
 import { fingerprint } from "./receipts.ts";
@@ -23,29 +24,55 @@ export const photoName = (r: Receipt) =>
     .filter(Boolean)
     .join("_") +
   "." +
-  r.mime.split("/")[1].replace("jpeg", "jpg");
-export async function archive(rows: Receipt[], preferences?: Preferences) {
+  currentImage(r).mime.split("/")[1].replace("jpeg", "jpg");
+export async function generateArchive(rows: Receipt[], preferences?: Preferences, progress?: (done: number) => void) {
   const { zipSync, strToU8 } = await import("fflate"),
     files: Record<string, Uint8Array> = {};
-  let size = 0;
+  let size = 0, count = 0;
+  const selected = new Set(rows.map(r => r.id));
+  const receipts = Object.fromEntries(Object.entries(preferences?.tracking?.receipts ?? {}).map(([id, r]) =>
+    [id, r.photo && !selected.has(id) ? { ...r, photo: false, absence: "omitted" as const } : r]));
   for (const r of rows.filter((r) => r.photo)) {
     const blob = await readPhoto(r.id);
-    if (!blob) throw Error("Fotografia indisponível. Exporte os metadados ou revise o comprovante.");
+    if (!blob) {
+      if (!preferences) throw Error("Uma fotografia ficou indisponível. Revise a seleção.");
+      receipts[r.id] = { ...r, photo: false, absence: "unavailable" };
+      continue;
+    }
+    const identity = currentImage(r);
+    if (blob.size !== identity.size || blob.type !== identity.mime) throw Error("A fotografia difere do comprovante. Revise a exportação.");
     size += blob.size;
     if (size > 128 * 1024 * 1024) throw Error("Exporte as fotos por períodos menores (até 128 MB).");
+    if ((await fingerprint(blob)) !== identity.hash) throw Error("A fotografia mudou ou difere do manifesto. Revise a exportação.");
     files["imagens/" + photoName(r)] = new Uint8Array(await blob.arrayBuffer());
+    count++;
+    progress?.(count);
   }
-  if (preferences) files["jour.json"] = strToU8(exportBackup(preferences));
-  return new Blob([new Uint8Array(zipSync(files, { level: 0 }))], { type: "application/zip" });
+  if (preferences) {
+    files["jour.json"] = strToU8(exportBackup(preferences.tracking ? {
+      ...preferences, tracking: { ...preferences.tracking, receipts },
+    } : preferences));
+    if (files["jour.json"].length + size > 145 * 1024 * 1024) throw Error("O backup ultrapassa 145 MB.");
+  }
+  const blob = new Blob([new Uint8Array(zipSync(files, { level: 0 }))], { type: "application/zip" });
+  if (blob.size > 145 * 1024 * 1024) throw Error("O arquivo ZIP ultrapassa 145 MB.");
+  return { blob, count };
 }
-export function metadataOnly(p: Preferences): Preferences {
+export async function archive(rows: Receipt[], preferences?: Preferences) {
+  return (await generateArchive(rows, preferences)).blob;
+}
+export function metadataOnly(p: Preferences, files?: Record<string, { size: number; mime: string }>): Preferences {
   if (!p.tracking) return p;
   return {
     ...p,
     tracking: {
       ...p.tracking,
       receipts: Object.fromEntries(
-        Object.entries(p.tracking.receipts).map(([id, r]) => [id, { ...r, photo: false }]),
+        Object.entries(p.tracking.receipts).map(([id, r]) => {
+          const image = currentImage(r);
+          const missing = files && (files[id]?.size !== image.size || files[id]?.mime !== image.mime);
+          return [id, r.photo ? { ...r, photo: false, absence: missing ? "unavailable" : "omitted" } : r];
+        }),
       ),
     },
   };
@@ -66,15 +93,20 @@ export async function readArchive(file: File, today: string) {
   const photos: Record<string, Blob> = {};
   for (const r of Object.values(preferences.tracking?.receipts ?? {}).filter((r) => r.photo)) {
     const bytes = files["imagens/" + photoName(r)];
-    if (bytes?.length !== r.size) throw Error("Imagem ausente ou incompleta.");
-    const blob = new Blob([new Uint8Array(bytes)], { type: r.mime });
-    if ((await fingerprint(blob)) !== r.hash) throw Error("A imagem difere do manifesto.");
+    const image = currentImage(r);
+    if (!bytes?.length || bytes.length !== image.size) throw Error("Imagem ausente ou incompleta.");
+    const blob = new Blob([new Uint8Array(bytes)], { type: image.mime });
+    if ((await fingerprint(blob)) !== image.hash) throw Error("A imagem difere do manifesto.");
     photos[r.id] = blob;
   }
   return { preferences, photos };
 }
 // Conflicting dates and IDs retain the destination's records and images.
-export function mergeBackup(current: Preferences, incoming: Preferences): Preferences {
+export function canRecover(local: Receipt | undefined, incoming: Receipt, missing = false) {
+  return !local || ((!local.photo || missing) && local.absence !== "removed" && local.absence !== "data-only" &&
+    local.hash === incoming.hash && currentImage(local).hash === currentImage(incoming).hash);
+}
+export function mergeBackup(current: Preferences, incoming: Preferences, missing: Set<string> = new Set()): Preferences {
   const local = current.tracking,
     other = incoming.tracking;
   const tracking =
@@ -105,8 +137,8 @@ export function mergeBackup(current: Preferences, incoming: Preferences): Prefer
     }
     for (const [id, r] of Object.entries(other.receipts)) {
       const existing = local.receipts[id];
-      if (existing && !existing.photo && r.photo && r.hash === existing.hash)
-        tracking.receipts[id] = { ...existing, photo: true };
+      if (existing && r.photo && canRecover(existing, r, missing.has(id)))
+        tracking.receipts[id] = { ...existing, photo: true, absence: undefined };
       if (!existing && local.reviews[monday(r.date)]) delete tracking.reviews[monday(r.date)];
       if (!local.receipts[id] && r.linked && r.side && !tracking.days[r.date]?.[r.side])
         tracking.receipts[id] = { ...r, linked: false };

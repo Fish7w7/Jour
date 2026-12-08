@@ -35,7 +35,8 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
   const [permission, setPermission] = useState<NotificationPermission>();
   const [support, setSupport] = useState<"checking" | "install" | "unsupported" | "supported">("checking");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ text: string; tone: "success" | "warning" | "error" }>();
+  const [syncError, setSyncError] = useState("");
   const queue = useRef(Promise.resolve());
   const actionBusy = useRef(false);
   const planKey = useMemo(() => JSON.stringify(pushPlan(preferences)), [preferences]);
@@ -50,7 +51,7 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
     return pending;
   }, []);
 
-  const sync = useCallback(async () => {
+  const syncDevice = useCallback(async () => {
     const { device, preferences, revision } = await readPushSnapshot();
     const currentPermission = typeof Notification === "undefined" ? undefined : Notification.permission;
     setPermission(currentPermission);
@@ -65,7 +66,7 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
     if (!navigator.onLine) return;
     if (!wanted) {
       const response = await api("device", { method: "DELETE", headers: auth(device.token) });
-      if (!response.ok) return;
+      if (!response.ok) throw Error("Falha ao remover a inscrição do dispositivo.");
       const subscription = await registration?.pushManager?.getSubscription().catch(() => null);
       await subscription?.unsubscribe().catch(() => {});
       await setPushDevice((current) => current?.token === device.token ? undefined : current);
@@ -91,8 +92,23 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
       setStatus("expired");
     } else if (response.ok) {
       setStatus("on");
-    }
+    } else throw Error("Falha ao sincronizar os lembretes.");
   }, [config, registration]);
+
+  const sync = useCallback(async () => {
+    try {
+      await syncDevice();
+      setSyncError("");
+    } catch {
+      setSyncError("Não foi possível sincronizar com o serviço. O último plano confirmado pode continuar ativo.");
+    }
+  }, [syncDevice]);
+
+  useEffect(() => {
+    if (feedback?.tone !== "success") return;
+    const timer = window.setTimeout(() => setFeedback(undefined), 4500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   useEffect(() => {
     if (isAppleMobile() && !installed) setSupport("install");
@@ -139,9 +155,9 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
     if (actionBusy.current) return;
     actionBusy.current = true;
     setBusy(true);
-    setMessage("");
+    setFeedback(undefined);
     void enqueue(action).catch(() => {
-      setMessage("Não foi possível concluir. Verifique a conexão e tente novamente.");
+      setFeedback({ tone: "error", text: "Não foi possível concluir. Verifique a conexão e tente novamente." });
     }).finally(() => {
       actionBusy.current = false;
       setBusy(false);
@@ -160,8 +176,8 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
       const subscribed = await subscriptionRequest;
       setPermission(Notification.permission);
       if (!subscribed) {
-        setMessage(Notification.permission === "denied" ? "A permissão foi bloqueada neste dispositivo."
-          : "A inscrição não foi criada. Verifique a permissão e tente novamente.");
+        setFeedback({ tone: "error", text: Notification.permission === "denied" ? "A permissão foi bloqueada neste dispositivo."
+          : "A inscrição não foi criada. Verifique a permissão e tente novamente." });
         return;
       }
       const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -182,11 +198,11 @@ export function usePush({ online, installed, registration }: Pwa, preferences: P
       if (!device?.wanted) return;
       const response = await api("test", { method: "POST", headers: auth(device.token) });
       if (response.status === 410) await sync();
-      setMessage(response.ok ? "Teste aceito pelo serviço de envio." : response.status === 429
-        ? "Aguarde um minuto antes de enviar outro teste." : "O serviço de envio recusou o teste.");
+      setFeedback(response.ok ? { tone: "success", text: "Teste aceito pelo serviço de envio." } : response.status === 429
+        ? { tone: "warning", text: "Aguarde um minuto antes de enviar outro teste." } : { tone: "error", text: "O serviço de envio recusou o teste." });
     });
   };
 
   return { status, hasDevice, support, permission, configured: Boolean(config), configLoading: config === undefined,
-    busy, message, canEnable, enable, disable, sendTest, retry: () => act(sync) };
+    busy, feedback, syncError, canEnable, enable, disable, sendTest, retry: () => act(sync) };
 }

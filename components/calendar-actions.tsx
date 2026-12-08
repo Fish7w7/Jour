@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { capitalize, longDate } from "../lib/dates";
-import { firstCalendarDate, lastCalendarDate, emptyDay, itemHours, maxPersonalEvents, personalLabels, type CalendarDay, type CalendarItem, type PersonalEvent } from "../lib/calendar";
+import { firstCalendarDate, lastCalendarDate, emptyDay, maxPersonalEvents, personalLabels, type CalendarDay, type CalendarItem, type PersonalEvent } from "../lib/calendar";
 import { schedule, scheduleByDate } from "../lib/schedule";
+import { routineHours } from "../lib/today";
+import { Button, Feedback } from "./ui";
 import { Icon } from "./icon";
 
 export function DayActions({ day, onShow, onAdd, onAdjust }: {
@@ -9,7 +11,7 @@ export function DayActions({ day, onShow, onAdd, onAdjust }: {
 }) {
   const [copy, setCopy] = useState<"done" | "manual">();
   const text = [capitalize(longDate(day.date)), ...(day.items.length ? day.items.map(item =>
-    itemHours(item) + " · " + item.label + " · " + item.title + (item.notes ? "\n" + item.notes : "")) : [emptyDay(day)])].join("\n");
+    routineHours(item) + " · " + item.label + " · " + item.title + (item.notes ? "\n" + item.notes : "")) : [emptyDay(day)])].join("\n");
   return <div className="cal-actions">
     <p className="muted">{capitalize(longDate(day.date))}</p>
     <button type="button" onClick={onShow}><Icon name="calendar" size={18} />Visualizar programação</button>
@@ -30,7 +32,7 @@ export function ItemDetails({ item, onEdit }: { item: CalendarItem; onEdit: () =
   return <div className="day-details">
     <div className="day-overview"><p className="summary-date">{capitalize(longDate(item.date))}</p>
       <p className="cal-event-label" data-category={item.category}>{item.label}</p>
-      <h3>{item.title}</h3><p className="day-hours"><Icon name="today" size={16} />{itemHours(item)}</p>
+      <h3>{item.title}</h3><p className="day-hours"><Icon name="today" size={16} />{routineHours(item)}</p>
     </div>
     {item.notes && <div className="day-notes"><h4>Observações</h4><p>{item.notes}</p></div>}
     {official && (item.source === "official" || item.source === "override") && <dl className="detail-list">
@@ -63,7 +65,7 @@ export function PersonalForm({ date, type, initial, count, pending, onSave, onDe
     if (endTime && endTime <= startTime) return setError("O fim deve ser depois do início.");
     onSave({ id: initial?.id ?? crypto.randomUUID(), date: String(fields.get("date") ?? date), type, title, ...(notes && { notes }), ...(startTime && { startTime }), ...(endTime && { endTime }) });
   }
-  return <form className="form-stack" onSubmit={submit}>
+  return <form className="form-stack calendar-personal-form" onSubmit={submit} onChange={() => setError("")}>
     {initial ? <p className="muted">{capitalize(longDate(date))}</p> :
       <label>Data<input required type="date" name="date" defaultValue={date} min={firstCalendarDate} max={lastCalendarDate} /></label>}
     <label>Título<input name="title" required maxLength={100} defaultValue={initial?.title} /></label>
@@ -77,8 +79,8 @@ export function PersonalForm({ date, type, initial, count, pending, onSave, onDe
       <p className="muted">Horário de São Paulo. Para receber o aviso, ative as notificações em Ajustes.</p>
     </>}
     <label>{type === "note" ? "Texto da anotação" : "Observações"}<textarea name="notes" rows={3} maxLength={500} defaultValue={initial?.notes} /></label>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    <button className="primary-button" disabled={pending}>Salvar {personalLabels[type].toLowerCase()}</button>
+    <Feedback tone="error">{error}</Feedback>
+    <Button type="submit" disabled={pending}>Salvar {personalLabels[type].toLowerCase()}</Button>
     {initial && (confirm ? <div className="form-columns">
       <button className="text-button danger" type="button" disabled={pending} onClick={onDelete}>Confirmar exclusão</button>
       <button className="text-button" type="button" onClick={() => setConfirm(false)}>Cancelar</button>

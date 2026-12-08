@@ -1,3 +1,4 @@
+import { useBackStep } from "./app-back";
 import { DisclosureTitle } from "./disclosure-title";
 import { JourneyHistory } from "./journey-history";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
@@ -35,8 +36,14 @@ import { emptyTracker, occurrences, sides, type Geo, type Side, type WriteTracke
 import { fingerprint } from "../lib/receipts";
 import type { Receipt } from "../lib/time-model";
 import { Sheet } from "./sheets";
+import { shortDuration } from "../lib/today";
+import { journeyLabel } from "../lib/journey-display";
+import { useCivilMinute } from "./civil-clock";
+import { JourneySummary } from "./journey-summary";
+import { Button, Feedback } from "./ui";
 import { Icon } from "./icon";
 import { ReceiptLibrary, Scanner } from "./time-receipts";
+import type { TrackingTarget } from "../lib/today";
 import { TimeReport } from "./time-report";
 
 type Area =
@@ -48,6 +55,9 @@ type Area =
   | "Comprovantes"
   | "Conferência semanal";
 type Props = {
+  returnTo?: "Calendário" | "Hoje";
+  onReturn?: () => void;
+  initialTarget?: TrackingTarget;
   scanGuard: React.RefObject<(() => boolean) | null>;
   p: Preferences;
   today: string;
@@ -78,49 +88,22 @@ const weekIcons = {
   Dispensada: "minus",
 } as const;
 
-export function TimeToday({ p, date, open }: { p: Preferences; date: string; open: () => void }) {
-  if (!p.tracking?.config.enabled || !p.tracking.config.today || !practical(date, p.overrides)) return null;
-  const j = journey(date, p),
-    s = status(date, j, saoPauloToday(), timeNow(), p.tracking?.config.startDate);
-  const action =
-    date > saoPauloToday()
-      ? "Consultar jornada"
-      : s.waived || s.complete
-        ? "Conferir jornada"
-        : j.entry
-          ? "Registrar saída"
-          : j.exit
-            ? "Conferir entrada"
-            : "Registrar entrada";
-  return (
-    <section className="panel time-today">
-      <div>
-        <h2>Ponto pessoal</h2>
-        <p>
-          {j.shift.start}–{j.shift.end} · {s.label}
-        </p>
-        <p>
-          Entrada {j.entry?.time ?? "—"} · Saída {j.exit?.time ?? "—"}
-          {s.problems.length ? " · " + s.problems.join(", ") : ""}
-        </p>
-      </div>
-      <button className="text-button" onClick={open}>
-        {action} <Icon name="right" size={16} />
-      </button>
-    </section>
-  );
-}
-export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, error }: Props) {
+export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, today, date, onDate, write, pending, error }: Props) {
+  const quickAction = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (initialTarget === "quick") quickAction.current?.focus(); }, [initialTarget]);
   const [libraryVisit, setLibraryVisit] = useState(0);
   const [libraryScope, setLibraryScope] = useState<{ ids?: string[]; open?: string }>({});
-  const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number }[]>([]);
+  const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number; opener?: HTMLElement }[]>(() => initialTarget === "scan" ? [{ area: "Jornada", date, scroll: 0 }] : []);
+  const returnFocus = useRef<HTMLElement | undefined>(undefined);
   const targetScroll = useRef<number | undefined>(undefined);
   const [libraryDate, setLibraryDate] = useState("");
-  const [area, setArea] = useState<Area>("Jornada"),
-    [panel, setPanel] = useState<"manual" | "occurrence" | undefined>();
+  const [area, setArea] = useState<Area>(initialTarget === "scan" ? "Digitalização" : "Jornada"),
+    [panel, setPanel] = useState<"manual" | "occurrence" | undefined>(initialTarget === "manual-entry" || initialTarget === "manual-exit" ? "manual" : undefined);
+  const panelDraft = useRef(false);
+  useEffect(() => { panelDraft.current = false; }, [panel]);
   const [now, setNow] = useState(timeNow),
     [msg, message] = useState(""),
-    [side, setSide] = useState<Side>("entry"),
+    [side, setSide] = useState<Side>(initialTarget === "manual-exit" ? "exit" : "entry"),
     [manual, setManual] = useState(date);
   useEffect(() => {
     if (!msg) return;
@@ -130,16 +113,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
   const [locating, setLocating] = useState(false),
     [geoError, setGeoError] = useState("");
   const [geo, setGeo] = useState<{ context: string; at: number; value: ReturnType<typeof proximity> }>();
-  useEffect(() => {
-    const tick = () => setNow(timeNow());
-    tick();
-    const n = setInterval(tick, 15000);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(n);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, []);
+  useCivilMinute(at => setNow(timeNow(at)));
   const t = p.tracking ?? emptyTracker,
     c = t.config,
     j = journey(date, p),
@@ -173,12 +147,16 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
     if (targetScroll.current === undefined) return;
     document.querySelector("main")?.scrollTo({ top: targetScroll.current, behavior: "instant" });
     targetScroll.current = undefined;
+    if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true });
+    returnFocus.current = undefined;
   }, [area, trail]);
+  useBackStep(trail.length > 0, back);
   function back() {
     if (scanGuard.current && !scanGuard.current()) return;
     const prev = trail.at(-1);
     if (!prev) return;
     targetScroll.current = prev.scroll;
+    returnFocus.current = prev.opener;
     setTrail(trail.slice(0, -1));
     setArea(prev.area);
     onDate(prev.date);
@@ -198,7 +176,8 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
         ? trail.slice(0, previous)
         : replaceCurrent
           ? trail
-          : [...trail, { area, date, scroll: document.querySelector("main")?.scrollTop ?? 0 }];
+          : [...trail, { area, date, scroll: document.querySelector("main")?.scrollTop ?? 0,
+              opener: document.activeElement instanceof HTMLElement ? document.activeElement : undefined }];
     setTrail(next);
     if (a === "Comprovantes") {
       setLibraryVisit((n) => n + 1);
@@ -240,6 +219,9 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
           <Icon name="left" size={19} />
         </button>
       )}
+      {!trail.length && onReturn && <Button variant="icon" className="compact-back" aria-label={"Voltar para " + returnTo} onClick={onReturn}>
+        <Icon name="left" size={19} />
+      </Button>}
       <h1>{area === "Jornada" ? "Ponto pessoal" : area}</h1>
     </div>
   );
@@ -278,103 +260,46 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
           <button aria-label="Próximo dia" onClick={() => show(addDays(date, 1))}>
             <Icon name="right" />
           </button>
-          <button className="text-button" onClick={() => show(today)}>
-            Hoje
-          </button>
+          <Button variant="text" className="jour-date-today" onClick={() => show(today)} disabled={date === today}>
+            {date === today ? <Icon name="today" size={18} /> : "Hoje"}
+            {date === today && <span className="sr-only">Data atual</span>}
+          </Button>
         </div>
       )}
       {area === "Jornada" ? (
         <div className="time-layout">
           <div className="stack">
-            <section className="time-card time-shift">
-              <span className="time-kicker">
-                <Icon name={kinds[event.kind].icon} size={16} />
-                {kinds[event.kind].label}
-              </span>
-              <h2>{active ? j.title : "Registro dispensado"}</h2>
-              <p>
-                {active
-                  ? j.shift.start + " – " + j.shift.end + " · " + duration(end - start)
-                  : event.kind === "senac"
-                    ? "Atividade teórica no Senac. Não é necessário bater ponto."
-                    : date > schedule.contract.end
-                      ? "Contrato encerrado. Seu histórico continua disponível."
-                      : event.title}
-              </p>
-              {(active || t.days[date]) && (
-                <>
-                  <div className="time-pair">
-                    {(["entry", "exit"] as const).map((k) => (
-                      <div key={k}>
-                        <span>{sides[k]}</span>
-                        <strong>{j[k]?.time ?? "—"}</strong>
-                        <small>
-                          {j[k] && (
-                            <Icon
-                              name={punctual(k, j[k], j) === "Dentro da tolerância" ? "check" : "flag"}
-                              size={13}
-                            />
-                          )}{" "}
-                          {j[k] ? punctual(k, j[k], j) : "Sem registro"}
-                        </small>
-                      </div>
-                    ))}
-                  </div>
-                  <p>
-                    {j.occurrence ?? s.label}
-                    {s.total !== undefined
-                      ? " · " +
-                        duration(s.total) +
-                        " registrados · diferença de " +
-                        ((s.total - end + start)>0?"+":(s.total - end + start)<0?"−":"")+ Math.abs(s.total-end+start) +
-                        " min"
-                      : ""}
-                  </p>
-                  {date === today && !j.exit && !s.waived && active && (
-                    <>
-                      {j.entry ? (
-                        <>
-                          <div className="shift-meter">
-                            <small>Tempo até a saída</small>
-                            <strong>{duration(Math.max(0, end - n))}</strong>
-                            <progress
-                              aria-label="Progresso até a saída prevista"
-                              value={Math.min(elapsed, Math.max(1, end - minutes(j.entry.time)))}
-                              max={Math.max(1, end - minutes(j.entry.time))}
-                            />
-                            <small>
-                              {duration(elapsed)} decorridos ·{" "}
-                              {Math.min(
-                                100,
-                                Math.round((100 * elapsed) / Math.max(1, end - minutes(j.entry.time))),
-                              )}
-                              % · saída às {j.shift.end}
-                            </small>
-                          </div>
-                        </>
-                      ) : (
-                        <p>
-                          {inWindow
-                            ? "Dentro da tolerância de entrada"
-                            : n < start - j.shift.early
-                              ? (start - j.shift.early - n < 60
-                                  ? start - j.shift.early - n + " min"
-                                  : duration(start - j.shift.early - n)) + " até a tolerância de entrada"
-                              : "Entrada ainda não registrada"}
-                        </p>
-                      )}
-                      {outWindow && <p>Dentro da tolerância de saída</p>}
-                    </>
-                  )}
-                  <small>
-                    Tolerância · Entrada {clock(Math.max(0, start - j.shift.early))}–
-                    {clock(Math.min(1439, start + j.shift.early))} · Saída{" "}
-                    {clock(Math.max(0, end - j.shift.late))}–{clock(Math.min(1439, end + j.shift.late))}
-                  </small>
+            <JourneySummary day={j} kind={event.kind} title={event.title}
+              label={journeyLabel({day: j, state: s, date, today, now, startDate: c.startDate, active})}
+              tone={problems.length ? "warning" : s.complete ? "complete" : "info"} receipts={files}
+              plan={active ? "Prevista · " + j.shift.start + "–" + j.shift.end + " · " + duration(end - start) :
+                event.kind === "senac" ? "Atividade teórica no Senac." : date > schedule.contract.end ? "Contrato encerrado." : ""}
+              showRecords={active || !!t.days[date]}>
+              {(active || t.days[date]) && <>
+                  {s.total !== undefined && <div className="shift-total">
+                    <span><strong>{duration(s.total)}</strong> registrados</span>
+                    <small>{new Intl.NumberFormat("pt-BR", { signDisplay: "exceptZero" }).format(s.total - (end - start))} min em relação à previsão</small>
+                  </div>}
+                  {date === today && !j.exit && !s.waived && active && (!c.startDate || date >= c.startDate || !!t.days[date]) && <>
+                    {j.entry && n < end && <div className="shift-meter">
+                      <small>Até a saída prevista · {j.shift.end}</small>
+                      <strong>{shortDuration(end - n)}</strong>
+                      <progress aria-label="Tempo decorrido até a saída prevista"
+                        value={Math.min(elapsed, Math.max(1, end - minutes(j.entry.time)))} max={Math.max(1, end - minutes(j.entry.time))} />
+                      <small>{shortDuration(elapsed)} desde a entrada registrada</small>
+                    </div>}
+                    {!j.entry && <p className="shift-time-context">{n < start ? "Início previsto em " + shortDuration(start - n) :
+                      n < end ? "Atividade prevista em andamento · Entrada sem registro" : "Horário previsto encerrado · Entrada sem registro"}</p>}
+                  </>}
+                  <details className="shift-tolerance">
+                    <DisclosureTitle>Tolerâncias da jornada</DisclosureTitle>
+                    <p>Entrada {clock(Math.max(0, start - j.shift.early))}–{clock(Math.min(1439, start + j.shift.early))} · Saída{" "}
+                      {clock(Math.max(0, end - j.shift.late))}–{clock(Math.min(1439, end + j.shift.late))}</p>
+                  </details>
                   {active && date === today && !s.waived && !j[next] && (
-                    <button className="primary-button" disabled={pending} onClick={quick}>
+                    <Button ref={quickAction} disabled={pending} onClick={quick}>
                       Registrar {sides[next].toLowerCase()} agora
-                    </button>
+                    </Button>
                   )}
                   {active && date <= today && (
                     <div className="time-buttons">
@@ -383,24 +308,10 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
                       </button>
                     </div>
                   )}
-                  {s.complete && (
-                    <small>
-                      {(["entry", "exit"] as const).every(
-                        (k) => punctual(k, j[k], j) === "Dentro da tolerância",
-                      )
-                        ? "Entrada e saída dentro da tolerância"
-                        : "Jornada completa com horário fora da tolerância"}{" "}
-                      · {files.filter((r) => r.linked).length}{" "}
-                      {files.filter((r) => r.linked).length === 1
-                        ? "comprovante associado"
-                        : "comprovantes associados"}
-                    </small>
-                  )}
                   {j.note && <p>{j.note}</p>}
-                  {problems.length > 0 && <p className="time-notice">{problems.join(" · ")}</p>}
-                </>
-              )}
-            </section>
+                  {!!problems.length && <Feedback tone="warning">{problems.join(" · ")}</Feedback>}
+                </>}
+            </JourneySummary>
             <div className="jour-shortcuts">
               <button onClick={() => navigate("Digitalização")}>
                 <Icon name="scan" /> Digitalizar comprovante
@@ -549,6 +460,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
                       data-today={d === today}
                       aria-pressed={d === date}
                       aria-label={longDate(d) + ", " + state}
+                      aria-current={d === today ? "date" : undefined}
                       onClick={() => show(d)}
                     >
                       <small>{formatDate(d, { weekday: "short" }).slice(0, 3)}</small>
@@ -594,7 +506,8 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
                 {files.length===0?"Nenhum comprovante":files.length===1?"1 comprovante":files.length+" comprovantes"} nesta data
               </button>
             </section>
-            <div className="time-card">
+            <section className="time-card" aria-label="Registros e revisão">
+              <h2>Registros e revisão</h2>
               {(Object.keys(toolsList) as (keyof typeof toolsList)[]).map((a) => (
                 <button className="time-row" key={a} aria-label={a} onClick={() => navigate(a)}>
                   <span>
@@ -608,7 +521,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
                   <Icon name="right" size={15} />
                 </button>
               ))}
-            </div>
+            </section>
           </div>
         </div>
       ) : area === "Digitalização" ? (
@@ -630,7 +543,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
           }}
         />
       ) : area === "Conferência semanal" ? (
-        <section className="time-card form-stack">
+        <section className="time-card form-stack time-review">
           <label>
             Semana de
             <input type="date" value={date} onChange={(e) => e.target.value && onDate(e.target.value)} />
@@ -660,7 +573,9 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
           {period.map((d) => {
             const row = journey(d, p),
               req = practical(d, p.overrides),
-              proof = Object.values(t.receipts).filter((r) => r.date === d);
+              proof = grouped.get(d) ?? [];
+            const dayIssues = issues(d, p, today, now, proof);
+            const dayState = status(d, row, today, now, c.startDate);
             return (
               <div key={d} className="time-review-day">
                 <button className="time-row" onClick={() => show(d)}>
@@ -675,7 +590,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
                 </button>
                 {req && (
                   <>
-                    <small>{[row.occurrence, ...issues(d, p, today, now)].filter(Boolean).join(" · ")}</small>
+                    <small>{[row.checked ? "Jornada conferida" : dayState.complete ? "Horários completos" : null, row.occurrence, ...dayIssues].filter(Boolean).join(" · ")}</small>
                     {(["entry", "exit"] as const).map((side) => {
                       const mark = row[side];
                       return (
@@ -803,8 +718,11 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
       {panel && (
         <Sheet
           title={panel === "manual" ? "Registro manual" : "Ocorrência pessoal"}
-          onClose={() => !pending && setPanel(undefined)}
+          onClose={() => {
+            if (!pending && (!panelDraft.current || window.confirm("Descartar as alterações deste formulário?"))) setPanel(undefined);
+          }}
         >
+          <div onChange={() => { panelDraft.current = true; }}>
           {panel === "manual" ? (
             <form
               className="form-stack"
@@ -948,6 +866,7 @@ export function TimeScreen({ scanGuard, p, today, date, onDate, write, pending, 
             </form>
           )}
           {error && <p role="alert">{error}</p>}
+          </div>
         </Sheet>
       )}
     </div>

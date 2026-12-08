@@ -17,6 +17,8 @@ const paths = {
   bell: <path d="M9.5 19a2.5 2.5 0 0 0 5 0M12 3a5.5 5.5 0 0 0-5.5 5.5v3L4 15v1h16v-1l-2.5-3.5v-3A5.5 5.5 0 0 0 12 3Z"/>,
   archive: <><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4"/></>,
   info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></>,
+  shield: <><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></>,
+  search: <><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></>,
   download: <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>,
   upload: <path d="M12 15V3M8 7l4-4 4 4M4 16v4h16v-4"/>,
   share: <path d="M12 15V3m-4 4 4-4 4 4M7 10H5v11h14V10h-2"/>,
@@ -42,6 +44,6 @@ const paths = {
 } satisfies Record<string, ReactNode>;
 
 export function Icon({ name, size = 22, className }: { name: keyof typeof paths; size?: number; className?: string }) {
-  return <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 24 24"
+  return <svg aria-hidden="true" focusable="false" className={className} width={size} height={size} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }

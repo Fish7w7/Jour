@@ -1,3 +1,7 @@
+import { attachPhoto, countLabel, currentImage, formatBytes, photoLabel, removePhotos, retentionFor, storageChoice } from "../lib/receipt-storage";
+import { PhotoManager, usePhotoInventory, availableFile } from "./photo-manager";
+import { Button, Feedback, Segmented } from "./ui";
+import { SettingsConflict } from "../lib/settings-persistence";
 import { DisclosureTitle } from "./disclosure-title";
 import { JourneyHistory } from "./journey-history";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -5,7 +9,7 @@ import { Icon } from "./icon";
 import { Sheet } from "./sheets";
 import { ReadingFields, useProofReader } from "./proof-reading";
 import { uniqueValue } from "../lib/slip-ocr";
-import { brDate, isCivilDate, longDate, monday, saoPauloToday } from "../lib/dates";
+import { brDate, capitalize, isCivilDate, longDate, monday, monthLabel, saoPauloToday } from "../lib/dates";
 import { editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
 import { imageDefaults, processedImage } from "../lib/slip-image";
 import { readPhoto } from "../lib/storage";
@@ -14,7 +18,7 @@ import { discrepancy, changeDay, journey, practical, punctual, record, minutes }
 import { emptyTracker, sides, type Side, type WriteTracker, type Receipt } from "../lib/time-model";
 import type { Preferences } from "../lib/schedule";
 
-function Photo({ blob, alt, zoom = false }: { blob?: Blob; alt: string; zoom?: boolean }) {
+function Photo({ blob, alt, zoom = false, onError }: { blob?: Blob; alt: string; zoom?: boolean; onError?: () => void }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     if (!blob) {
@@ -26,14 +30,14 @@ function Photo({ blob, alt, zoom = false }: { blob?: Blob; alt: string; zoom?: b
     return () => URL.revokeObjectURL(u);
   }, [blob]);
   if (!url) return null;
-  const image = <img className="slip-photo" src={url} alt={alt} />;
+  const image = <img className="slip-photo" src={url} alt={alt} onError={onError} />;
   return zoom ? (
     <a
       className="original-photo"
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Ampliar fotografia original em nova aba"
+      aria-label="Ampliar fotografia em nova aba"
     >
       {image}
       <span>
@@ -44,50 +48,71 @@ function Photo({ blob, alt, zoom = false }: { blob?: Blob; alt: string; zoom?: b
     image
   );
 }
-function StoredPhoto({ r, actions }: { r: Receipt; actions?: React.ReactNode }) {
-  const [blob, setBlob] = useState<Blob>();
-  const [loading, setLoading] = useState(r.photo);
+function StoredPhoto({ r, write, onAvailable }: {
+  r: Receipt; write?: WriteTracker; onAvailable?: (available: boolean) => void;
+}) {
+  const [blob, setBlob] = useState<Blob>(), [loading, setLoading] = useState(r.photo);
+  const confirmationHeading = useRef<HTMLHeadingElement>(null);
+  const [found, setFound] = useState<{ size: number; mime: string } | null>(null);
+  const [confirming, setConfirming] = useState(false), [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(""), [error, setError] = useState("");
+  useEffect(() => { if (confirming) confirmationHeading.current?.focus(); }, [confirming]);
   useEffect(() => {
     let live = true;
-    setBlob(undefined);
-    setLoading(r.photo);
-    if (r.photo)
-      void readPhoto(r.id)
-        .then((v) => {
-          if (live) {
-            setBlob(v);
-            setLoading(false);
-          }
-        })
-        .catch(() => {
-          if (live) {
-            setBlob(undefined);
-            setLoading(false);
-          }
-        });
-    return () => {
-      live = false;
-    };
-  }, [r.id, r.hash, r.photo]);
-  return (
-    <>
-      <Photo blob={blob} zoom alt="Comprovante original" />
-      {!blob && <p>{loading ? "Carregando fotografia…" : "Fotografia indisponível neste dispositivo."}</p>}
-      <div className="proof-tools">
-        {blob && (
-          <button className="text-button proof-tool" onClick={() => download(blob, photoName(r))}>
-            <Icon name="download" size={18} /> Exportar
-          </button>
-        )}
-        {actions}
-      </div>
-    </>
-  );
+    setLoading(r.photo); setBlob(undefined); setFound(null); setConfirming(false); onAvailable?.(false);
+    if (r.photo) void (async () => {
+      const value = await readPhoto(r.id);
+      if (!live) return;
+      if (value instanceof Blob) {
+        setFound({ size: value.size, mime: value.type });
+        const image = currentImage(r);
+        if (value.size === image.size && value.type === image.mime && await fingerprint(value) === image.hash && live) {
+          setBlob(value); onAvailable?.(true);
+        }
+      }
+    })().catch(() => { if (live) setError("Falha ao ler a fotografia neste dispositivo."); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [r, onAvailable]);
+  async function remove() {
+    if (!write || !blob || !confirming || busy) return;
+    setBusy(true); setError("");
+    try {
+      if (await write(t => removePhotos(t, [r], "individual"), {}, { [r.id]: found })) {
+        setBlob(undefined); onAvailable?.(false); setConfirming(false); setNotice("Fotografia removida. Dados preservados.");
+      } else setError("A fotografia não foi removida. Revise o comprovante e tente novamente.");
+    } finally { setBusy(false); }
+  }
+  return <>
+    <div className="proof-storage-state"><Icon name="archive" size={18} />
+      <strong>{loading ? "Carregando fotografia…" : photoLabel(r, !!blob)}</strong>{blob && <small>{formatBytes(blob.size)}</small>}</div>
+    {blob && <Photo blob={blob} zoom alt={photoLabel(r, true)} onError={() => {
+      setBlob(undefined); setConfirming(false); onAvailable?.(false);
+      setError("Não foi possível abrir esta fotografia. Você pode anexar uma cópia legível.");
+    }} />}
+    {r.initiallyDataOnly && <small>Na digitalização inicial, foram salvos apenas os dados.</small>}
+    {r.attachedImage && blob && <small>{r.attachedImage.hash === r.hash ? "A imagem anexada corresponde à digitalização original." : "A imagem anexada difere da digitalização original."}</small>}
+    {confirming && <section className="storage-confirm"><h4 tabIndex={-1} ref={confirmationHeading}>Remover somente a fotografia?</h4>
+      <p>{formatBytes(blob?.size ?? 0)} em imagem serão excluídos deste dispositivo. Data, horário e conferências continuarão salvos. Para consultar a foto ou reler por OCR, será preciso anexar uma cópia.</p>
+      {!r.checked && <p>A conferência deste comprovante está pendente.</p>}
+      <div className="settings-actions">
+        <Button variant="secondary" disabled={busy || !blob} onClick={() => blob && download(blob, photoName(r))}>Exportar fotografia</Button>
+        <Button variant="secondary" destructive busyLabel={busy ? "Removendo…" : undefined} onClick={remove}>Confirmar remoção</Button>
+        <Button variant="text" disabled={busy} onClick={() => setConfirming(false)}>Cancelar</Button>
+      </div></section>}
+    {!confirming && <div className="proof-tools">
+      {blob && <Button variant="text" onClick={() => download(blob, photoName(r))}>Exportar fotografia</Button>}
+      {write && !loading && <ReplacePhoto r={r} write={write} setMessage={setNotice} available={!!blob} found={found} />}
+      {write && blob && <Button variant="text" destructive onClick={() => setConfirming(true)}>Remover fotografia</Button>}
+    </div>}
+    <Feedback tone="error">{error}</Feedback><Feedback>{notice}</Feedback>
+  </>;
 }
 const mimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 type BatchItem = {
   processed?: boolean;
   saved?: string;
+  keptPhoto?: boolean;
   duplicate?: boolean;
   failed?: boolean;
   problem?: "leitura" | "gravação";
@@ -116,9 +141,13 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [finished]);
-  const [queue, setQueue] = useState<File[]>([]),
+  const [queue, setQueue] = useState<(File | undefined)[]>([]),
     [index, setIndex] = useState(0),
     file = finished ? undefined : queue[index];
+  const policy = retentionFor(p.tracking?.config ?? emptyTracker.config);
+  const [batchChoice, setBatchChoice] = useState("");
+  const [individualChoice, setIndividualChoice] = useState("");
+  const choice = individualChoice || batchChoice || (policy === "ask" ? "" : policy);
   const initialOptions = useEffectEvent(() => ({
     ...imageDefaults,
     gray: p.tracking?.config.grayscale ?? true,
@@ -192,6 +221,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     };
   }, [file, opts, index]);
   useEffect(() => {
+    setIndividualChoice("");
     setReview(false);
     setOriginal(false);
     setDate(hint?.date ?? "");
@@ -236,6 +266,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     cancel();
     setWasCancelled(false);
     setBatch({});
+    setBatchChoice("");
     setQueue(list);
     setIndex(0);
     setMsg("");
@@ -302,6 +333,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       .map((_, i) => i)
       .filter((i) => i !== index && !next[i]?.saved && !next[i]?.ignored);
     if (stop) for (const i of remaining) next[i] = { ...next[i], ignored: true };
+    setQueue(files => files.map((f, i) => next[i]?.saved || (next[i]?.ignored && !next[i]?.failed) ? undefined : f));
     setBatch(next);
     if (busy || stop || !remaining.length) cancel();
     if (stop) setWasCancelled(true);
@@ -325,6 +357,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       (nsr && !/^\d{1,20}$/.test(nsr))
     )
       return setMsg("Confira data, horário e NSR.");
+    if (!choice) return setMsg("Escolha como armazenar o comprovante.");
+    const keepPhoto = choice === "photo";
     const chosen = decision === "manual" ? personalTime : time;
     const writesMark = decision === "use" || decision === "manual";
     const replace = matches.find((r) => r.id === dup);
@@ -343,6 +377,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       !reason.trim()
     )
       return setMsg("Informe o motivo antes de confirmar.");
+    if (replace && !keepPhoto) return setMsg("Para substituir a fotografia, selecione Dados e fotografia.");
     if (replace && !window.confirm("Substituir a fotografia do comprovante selecionado?")) return;
     if (
       !replace &&
@@ -377,17 +412,11 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             );
           if (!replace && decision === "keep" && (!side || !next.days[date]?.[side]))
             throw Error("Registro pessoal indisponível.");
-          const r: Receipt = replace
-            ? {
-                ...replace,
-                resolution: undefined,
-                hash,
-                size: file.size,
-                mime: file.type as Receipt["mime"],
-                photo: true,
-                checked: false,
-              }
-            : {
+          if (replace) {
+            const attached = attachPhoto(replace, { hash, size: file.size, mime: file.type as Receipt["mime"] });
+            return { ...next, receipts: { ...next.receipts, [id]: attached } };
+          }
+          const r: Receipt = {
                 id,
                 date,
                 time: time || undefined,
@@ -407,7 +436,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                 hash,
                 size: file.size,
                 mime: file.type as Receipt["mime"],
-                photo: true,
+                ...storageChoice(keepPhoto),
                 linked: link,
                 checked: true,
                 reason,
@@ -420,9 +449,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               next,
               r.date,
               journey(r.date, { ...p, tracking: next }),
-              (replace
-                ? "Fotografia substituída · "
-                : r.resolution?.choice === "accepted"
+              (r.resolution?.choice === "accepted"
                   ? "Diferença aceita · " + r.resolution.personal + " / "
                   : r.resolution?.choice === "corrected"
                     ? "Diferença corrigida · "
@@ -433,14 +460,15 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
           delete reviews[monday(r.date)];
           return { ...next, reviews, receipts: { ...next.receipts, [id]: r } };
         },
-        { [id]: file },
+        keepPhoto ? { [id]: file } : {},
       );
       if (ok) {
         advance({
           saved: id,
+          keptPhoto: keepPhoto,
           failed: false,
           duplicate: !!matches.length,
-          updated: (replace ? replace.linked : decision !== "archive") ? (replace?.date ?? date) : undefined,
+          updated: !replace && decision !== "archive" ? date : undefined,
         });
         setMsg("Comprovante salvo. Revise a próxima imagem.");
       } else {
@@ -453,6 +481,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     }
   }
   if (finished) {
+    const retained = counts.filter(item => item.keptPhoto).length;
     const saved = counts.flatMap((item) => (item.saved ? [item.saved] : []));
     const receipt = queue.length === 1 && saved.length ? t.receipts[saved[0]] : undefined;
     const linked = receipt && Object.values(t.receipts).filter((r) => r.linked && r.date === receipt.date);
@@ -490,7 +519,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
         </h2>
         {receipt ? (
           <>
-            <p>{longDate(receipt.date)}</p>
+            <p>{longDate(receipt.date)} · {photoLabel(receipt, receipt.photo)}</p>
             <strong>
               {receipt.side ? sides[receipt.side] : "Arquivo"} · {receipt.time ?? "Horário não informado"}
             </strong>
@@ -562,7 +591,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
         ) : (
           <>
             <strong className="batch-total">
-              {saved.length} de {queue.length} {queue.length === 1 ? "imagem salva" : "imagens salvas"}
+              {saved.length} de {queue.length} comprovantes salvos · {retained} {retained === 1 ? "fotografia mantida" : "fotografias mantidas"}
             </strong>
             {wasCancelled && <p>Você encerrou a fila. Os itens já salvos estão na biblioteca.</p>}
             {problemCount > 0 && (
@@ -629,8 +658,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     );
   }
   return (
-    <section className="time-card form-stack">
-      <ol className="scan-steps">
+    <section className="time-card form-stack scanner-surface">
+      <ol className="scan-steps" aria-label="Etapas da digitalização">
         {["Captura", "Ajuste", "Leitura", "Revisão"].map((name, i) => (
           <li key={name} aria-current={i === (!file ? 0 : busy ? 2 : review ? 3 : 1) ? "step" : undefined}>
             {name}
@@ -666,7 +695,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               type="file"
               accept="image/*"
               capture="environment"
-              onChange={(e) => load(e.target.files)}
+              onChange={(e) => { load(e.target.files); e.target.value = ""; }}
             />
           </label>
           <label className="secondary-button">
@@ -676,7 +705,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               type="file"
               accept={mimeTypes.join(",")}
               multiple
-              onChange={(e) => load(e.target.files)}
+              onChange={(e) => { load(e.target.files); e.target.value = ""; }}
             />
           </label>
         </>
@@ -827,7 +856,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               Preencher manualmente
             </button>
           )}
-          <fieldset hidden={!review || busy} className="form-stack" disabled={busy || saving}>
+          <fieldset hidden={!review || busy} className="form-stack scan-review" disabled={busy || saving}>
             <legend>Revisão do comprovante</legend>
             <ReadingFields
               reading={reading}
@@ -910,7 +939,16 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               Motivo ou observação
               <input maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
-            <button className="primary-button" onClick={save}>
+            {queue.length > 1 && <label>Armazenamento do lote
+              <select value={batchChoice || (policy === "ask" ? "" : policy)} onChange={e => { setBatchChoice(e.target.value); setIndividualChoice(""); }}>
+                <option value="" disabled>Escolher para o lote</option><option value="photo">Dados e fotografia</option><option value="data">Somente dados</option>
+              </select></label>}
+            <label>Armazenamento deste comprovante
+              <select value={choice} onChange={e => setIndividualChoice(e.target.value)}>
+                <option value="" disabled>Escolher antes de salvar</option><option value="photo">Dados e fotografia</option><option value="data">Somente dados</option>
+              </select></label>
+            {choice === "data" && <p>Após salvar, a fotografia deixará de estar disponível para consulta e releitura por OCR.</p>}
+            <button className="primary-button" disabled={!choice} onClick={save}>
               Confirmar e salvar
             </button>
           </fieldset>
@@ -947,68 +985,40 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
   );
 }
 
-function ReplacePhoto({
-  r,
-  write,
-  setMessage,
-}: {
-  r: Receipt;
-  write: WriteTracker;
-  setMessage: (s: string) => void;
+function ReplacePhoto({ r, write, setMessage, available, found }: {
+  r: Receipt; write: WriteTracker; setMessage: (s: string) => void; available: boolean;
+  found: { size: number; mime: string } | null;
 }) {
-  return (
-    <label className="text-button proof-tool">
-      <Icon name="upload" size={18} /> Substituir
-      <input
-        type="file"
-        accept={mimeTypes.join(",")}
-        className="sr-only"
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (!file) return;
-          if (!mimeTypes.includes(file.type as Receipt["mime"]) || file.size > 20 * 1024 * 1024)
-            return setMessage("Escolha uma imagem JPEG, PNG ou WebP de até 20 MB.");
-          if (!confirm("Substituir a fotografia deste comprovante?")) return;
-          try {
-            const hash = await fingerprint(file);
-            if (
-              await write(
-                (t) => {
-                  if (JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r))
-                    throw Error("O comprovante mudou. Abra-o novamente.");
-                  const reviews = { ...t.reviews };
-                  delete reviews[monday(r.date)];
-                  return {
-                    ...t,
-                    reviews,
-                    receipts: {
-                      ...t.receipts,
-                      [r.id]: {
-                        ...t.receipts[r.id],
-                        hash,
-                        mime: file.type as Receipt["mime"],
-                        size: file.size,
-                        photo: true,
-                        checked: false,
-                      },
-                    },
-                  };
-                },
-                { [r.id]: file },
-              )
-            )
-              setMessage("Fotografia substituída.");
-          } catch {
-            setMessage("Não foi possível ler a imagem.");
-          }
-        }}
-      />
-    </label>
-  );
+  const [file, setFile] = useState<File>(), [busy, setBusy] = useState(false);
+  async function attach() {
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+      const image = { hash: await fingerprint(file), size: file.size, mime: file.type as Receipt["mime"] };
+      const ok = await write(t => {
+        if (JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r)) throw new SettingsConflict("O comprovante mudou. Revise antes de anexar.");
+        return { ...t, receipts: { ...t.receipts, [r.id]: attachPhoto(r, image) } };
+      }, { [r.id]: file }, { [r.id]: found });
+      if (ok) { setFile(undefined); setMessage("Fotografia anexada. Para comparar os dados, use a releitura em Editar informações."); }
+      else setMessage("A imagem não foi anexada. Revise os dados e tente novamente.");
+    } catch { setMessage("Não foi possível ler a imagem."); }
+    finally { setBusy(false); }
+  }
+  return <div><label className="text-button proof-tool"><Icon name="upload" size={18} />
+    {available ? "Substituir fotografia" : "Adicionar fotografia"}
+    <input className="sr-only" type="file" accept={mimeTypes.join(",")} disabled={busy} onChange={async e => {
+      const next = e.target.files?.[0]; e.target.value = ""; if (!next) return;
+      if (!mimeTypes.includes(next.type as Receipt["mime"]) || !next.size || next.size > 20 * 1024 * 1024)
+        return setMessage("Escolha uma imagem JPEG, PNG ou WebP de até 20 MB.");
+      try { await processedImage(next, imageDefaults); setFile(next); } catch { setMessage("Não foi possível abrir esta fotografia."); }
+    }} /></label>
+    {file && <div className="storage-confirm"><Photo blob={file} alt="Prévia da fotografia escolhida" />
+      <p>{brDate(r.date)} · {r.time ?? "Sem horário"} · NSR {r.nsr ?? "não identificado"}. Anexar mantém os dados confirmados.</p>
+      <Button variant="secondary" busyLabel={busy ? "Anexando…" : undefined} onClick={attach}>Confirmar fotografia</Button>
+      <Button variant="text" disabled={busy} onClick={() => setFile(undefined)}>Cancelar</Button></div>}</div>;
 }
 
-function ReceiptEditor({ r, p, write }: { r: Receipt; p: Preferences; write: WriteTracker }) {
+function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences; write: WriteTracker; available: boolean }) {
   const [msg, message] = useState("");
   const reader = useProofReader();
   const previous = { date: r.date, time: r.time ?? "", nsr: r.nsr ?? "" };
@@ -1021,7 +1031,7 @@ function ReceiptEditor({ r, p, write }: { r: Receipt; p: Preferences; write: Wri
     setLoading(true);
     try {
       const blob = await readPhoto(r.id);
-      if (!blob) throw Error();
+      if (!blob || await fingerprint(blob) !== currentImage(r).hash) throw Error();
       const result = await reader.run(blob, { ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
       if (!result) return;
       setReviewing(true);
@@ -1087,14 +1097,14 @@ function ReceiptEditor({ r, p, write }: { r: Receipt; p: Preferences; write: Wri
           );
         }}
       >
-        {r.photo &&
+        {available &&
           (reader.busy ? (
             <button type="button" className="secondary-button" onClick={reader.cancel}>
               Cancelar OCR · {reader.stage} · {reader.percent}%
             </button>
           ) : (
             <button type="button" className="secondary-button" onClick={reread} disabled={loading}>
-              Reler fotografia original
+              {r.attachedImage ? "Reler fotografia anexada" : "Reler fotografia original"}
             </button>
           ))}
         {reviewing && (
@@ -1251,6 +1261,7 @@ function Thumbnail({ r }: { r: Receipt }) {
   const host = useRef<HTMLSpanElement>(null),
     [blob, setBlob] = useState<Blob>();
   useEffect(() => {
+    setBlob(undefined);
     const node = host.current;
     if (!node || !r.photo) return;
     let live = true;
@@ -1289,7 +1300,7 @@ function Thumbnail({ r }: { r: Receipt }) {
       live = false;
       observer.disconnect();
     };
-  }, [r.id, r.hash, r.photo]);
+  }, [r.id, r.hash, r.photo, r.attachedImage, r.storageHistory]);
   return (
     <span ref={host} className="proof-thumb">
       {blob ? <Photo blob={blob} alt="Miniatura do comprovante" /> : <Icon name="archive" />}
@@ -1313,6 +1324,9 @@ export function ReceiptLibrary({
   write: WriteTracker;
   onDay: (d: string) => void;
 }) {
+  const inventory = usePhotoInventory(p);
+  const [manager, setManager] = useState(false);
+  const [available, setAvailable] = useState(false);
   const [opened, setOpened] = useState(initialOpen),
     [grid, setGrid] = useState(true),
     [selected, select] = useState<string[]>([]);
@@ -1343,15 +1357,16 @@ export function ReceiptLibrary({
     )
     .sort((a, b) => b.date.localeCompare(a.date));
   return (
-    <section className="time-card form-stack">
+    <section className="time-card form-stack receipt-library">
+      <header className="receipt-library-head">
+        <div><h2>Biblioteca</h2><p>{rows.length} {rows.length === 1 ? "comprovante no filtro" : "comprovantes no filtro"} ·{" "}
+          {inventory.data ? countLabel(rows.filter(r => availableFile(r, inventory.data?.files)).length, "foto disponível", "fotos disponíveis") : inventory.error || "Medindo fotografias…"}</p></div>
+        <Button variant="text" onClick={event => { event.currentTarget.focus(); setManager(true); }}><Icon name="archive" size={17} /> Gerenciar fotografias</Button>
+      </header>
+      {visible && manager && <Sheet title="Gerenciar fotografias" onClose={() => setManager(false)}><PhotoManager preferences={p} write={write} /></Sheet>}
       {ids && <p>Comprovantes desta importação</p>}
-      <div className="proof-modes" role="group" aria-label="Visualização dos comprovantes">
-        {["Grade", "Lista"].map((v, i) => (
-          <button key={v} aria-pressed={grid === (i === 0)} onClick={() => setGrid(i === 0)}>
-            {v}
-          </button>
-        ))}
-      </div>
+      <Segmented label="Visualização dos comprovantes" value={grid ? "grid" : "list"} choices={{ grid: "Grade", list: "Lista" }}
+        onChange={value => setGrid(value === "grid")} className="proof-modes" />
       <details>
         <DisclosureTitle>Buscar e filtrar</DisclosureTitle>
         <div className="form-columns">
@@ -1385,17 +1400,14 @@ export function ReceiptLibrary({
           </select>
         </label>
       </details>
-      <p>
-        {rows.length} {rows.length === 1 ? "comprovante" : "comprovantes"} ·{" "}
-        {(rows.reduce((s, r) => s + (r.photo ? r.size : 0), 0) / 1048576).toFixed(2)} MB em imagens
-      </p>
+
       <button
         className="secondary-button"
-        disabled={!rows.some((r) => r.photo && (!selected.length || selected.includes(r.id)))}
+        disabled={!rows.some((r) => availableFile(r, inventory.data?.files) && (!selected.length || selected.includes(r.id)))}
         onClick={async () => {
           try {
             download(
-              await archive(rows.filter((r) => !selected.length || selected.includes(r.id))),
+              await archive(rows.filter((r) => availableFile(r, inventory.data?.files) && (!selected.length || selected.includes(r.id)))),
               "jour-comprovantes.zip",
             );
           } catch {
@@ -1408,16 +1420,14 @@ export function ReceiptLibrary({
       {Array.from(new Set(rows.map((r) => r.date.slice(0, 7)))).map((month) => (
         <section key={month}>
           <h3>
-            {new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-              new Date(month + "-01T12:00:00Z"),
-            )}
+{capitalize(monthLabel(month + "-01"))}
           </h3>
           <div className={grid ? "proof-grid" : "proof-list"}>
             {rows
               .filter((r) => r.date.startsWith(month))
               .map((r) => (
-                <article key={r.id}>
-                  <button className="proof-open" onClick={() => setOpened(r.id)}>
+                <article key={r.id} data-photo={!!availableFile(r, inventory.data?.files)}>
+                  <button className="proof-open" aria-haspopup="dialog" onClick={event => { event.currentTarget.focus(); setOpened(r.id); }}>
                     <Thumbnail r={r} />
                     <span>
                       <b>
@@ -1426,8 +1436,9 @@ export function ReceiptLibrary({
                       <small>
                         {r.side ? sides[r.side] : "Arquivo"} · {r.checked ? "Conferido" : "A conferir"}
                       </small>
+                      <small>{inventory.data ? photoLabel(r, !!availableFile(r, inventory.data.files)) : (r.photo ? "Verificando fotografia…" : photoLabel(r, false))}</small>
                       <small>
-                        {discrepancy(r, journey(r.date, p)) || (!r.linked ? "Sem associação" : "")}
+                        {discrepancy(r, journey(r.date, p)) || (r.linked ? "Associado à jornada" : p.tracking?.days[r.date]?.attachment === r.id ? "Anexo da ocorrência" : "Sem associação")}
                         {similar(r) ? " · Possível duplicidade" : ""}
                       </small>
                     </span>
@@ -1452,24 +1463,19 @@ export function ReceiptLibrary({
         current &&
         [current].map((r) => (
           <Sheet key={r.id} title="Detalhes do comprovante" onClose={() => setOpened("")}>
-            <div className="form-stack">
-              <h3>
-                {r.date.split("-").reverse().join("/")} · {r.time ?? "Sem horário"}
-              </h3>
-              <small>
-                {r.side ? sides[r.side] : "Arquivo"} · {r.checked ? "Conferido" : "A conferir"}
-              </small>
-              <StoredPhoto
-                r={r}
-                actions={
-                  <>
-                    <ReplacePhoto r={r} write={write} setMessage={setError} />
-                    <button className="text-button proof-tool" onClick={() => onDay(r.date)}>
-                      <Icon name="calendar" size={18} /> Jornada
-                    </button>
-                  </>
-                }
-              />
+            <div className="form-stack receipt-detail">
+              <header className="receipt-detail-heading">
+                <time dateTime={r.date}>{capitalize(longDate(r.date))}</time>
+                <h3>{r.time ?? "Sem horário"}</h3>
+                <small>{r.side ? sides[r.side] : "Arquivo"} · {r.checked ? "Dados conferidos" : "A conferir"}</small>
+              </header>
+              <dl className="settings-facts receipt-detail-facts">
+                {!available && <div><dt>NSR</dt><dd>{r.nsr ?? "Não identificado"}</dd></div>}
+                <div><dt>Associação</dt><dd>{r.linked ? "Associado à jornada" : p.tracking?.days[r.date]?.attachment === r.id ? "Anexo da ocorrência" : "Sem associação"}</dd></div>
+                {r.side && r.time && <div><dt>Classificação</dt><dd>{punctual(r.side, { time: r.time, source: "Comprovante" }, journey(r.date, p))}</dd></div>}
+              </dl>
+              <StoredPhoto key={r.id} r={r} write={write} onAvailable={setAvailable} />
+              <Button variant="text" onClick={() => onDay(r.date)}>Abrir jornada</Button>
               <details open={!r.linked || undefined}>
                 <DisclosureTitle>Associação e divergências</DisclosureTitle>
                 <p>
@@ -1557,6 +1563,7 @@ export function ReceiptLibrary({
                   Leitura original · {r.readDate ? brDate(r.readDate) : "Data não identificada"} ·{" "}
                   {r.readTime ?? "Horário não identificado"} · NSR {r.readNsr ?? "não identificado"}
                 </p>
+                {r.storageHistory?.map(event => <p key={event.revision}>{event.action === "attached" ? "Fotografia anexada" : "Fotografia removida"} · {new Date(event.at).toLocaleString("pt-BR")}</p>)}
                 {r.corrections?.map((event, i) => (
                   <p key={i}>
                     Correção em {new Date(event.at).toLocaleString("pt-BR")} · {event.reason}
@@ -1568,7 +1575,7 @@ export function ReceiptLibrary({
                 <DisclosureTitle>Histórico da jornada</DisclosureTitle>
                 <JourneyHistory history={journey(r.date, p).history} />
               </details>
-              <ReceiptEditor r={r} p={p} write={write} />
+              <ReceiptEditor key={JSON.stringify(r)} r={r} p={p} write={write} available={available} />
               <details>
                 <DisclosureTitle>Conferência</DisclosureTitle>
                 <button

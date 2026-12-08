@@ -1,4 +1,8 @@
 import { saoPauloToday } from "./dates.ts";
+import type { PhotoChecks } from "./time-model";
+import { currentImage } from "./receipt-storage.ts";
+import { fingerprint } from "./receipts.ts";
+import { SettingsConflict } from "./settings-persistence.ts";
 import type { Preferences } from "./schedule";
 
 export type PushDevice = { token: string; wanted: boolean };
@@ -58,11 +62,49 @@ export async function readPhoto(id: string): Promise<Blob | undefined> {
   );
 }
 
+export type ExportRecord = { at: string; format: "ZIP" | "JSON"; photos: number };
+
+export async function recordExport(entry: ExportRecord) {
+  const db = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("local", "readwrite");
+    tx.objectStore("local").put(entry, "last-export");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// A cursor retains only sizes and MIME types. Image bytes are never decoded here.
+export async function photoInventory() {
+  const db = await openDatabase();
+  const tx = db.transaction("local");
+  const store = tx.objectStore("local");
+  const last = store.get("last-export");
+  const preferences = store.get("preferences");
+  const cursor = store.openCursor(IDBKeyRange.bound("receipt:", "receipt;", false, true));
+  const files: Record<string, { size: number; mime: string }> = {};
+  return new Promise<{ files: typeof files; last?: ExportRecord; preferences?: Preferences }>((resolve, reject) => {
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      if (row.value instanceof Blob && row.value.size) {
+        files[String(row.key).slice(8)] = { size: row.value.size, mime: row.value.type };
+      }
+      row.continue();
+    };
+    tx.oncomplete = () => resolve({ files, last: last.result, preferences: preferences.result });
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 export async function savePreferences(
   update: (current: Preferences) => Preferences,
   defaults: Preferences,
   photos: Record<string, Blob> = {},
+  checks: PhotoChecks = {},
 ) {
+  const hashes = new Map<string, string>();
+  for (const [id, blob] of Object.entries(photos)) hashes.set(id, await fingerprint(blob));
   const db = await openDatabase();
   return new Promise<Preferences>((resolve, reject) => {
     const transaction = db.transaction("local", "readwrite");
@@ -76,11 +118,26 @@ export async function savePreferences(
         const old: Preferences = request.result ?? defaults;
         next = migrateTracking(update(old), saoPauloToday());
         const receipts = next.tracking?.receipts ?? {};
+        for (const [id, expected] of Object.entries(checks)) {
+          // An already committed removal is a no-op after removePhotos verifies its history.
+          if (!old.tracking?.receipts[id]?.photo && !receipts[id]?.photo) continue;
+          const read = store.get("receipt:" + id);
+          read.onsuccess = () => {
+            const blob = read.result;
+            if (expected ? !(blob instanceof Blob && blob.size === expected.size && blob.type === expected.mime) : blob !== undefined) {
+              failure = new SettingsConflict("A fotografia mudou em outra aba. Revise o comprovante e tente novamente.");
+              transaction.abort();
+            }
+          };
+        }
         for (const [id, r] of Object.entries(old.tracking?.receipts ?? {})) {
           if (r.photo && !receipts[id]?.photo) store.delete("receipt:" + id);
         }
         for (const [id, blob] of Object.entries(photos)) {
           if (!receipts[id]?.photo) throw Error("Imagem sem comprovante correspondente.");
+          const image = currentImage(receipts[id]);
+          if (hashes.get(id) !== image.hash || blob.size !== image.size || blob.type !== image.mime)
+            throw Error("A imagem difere dos dados confirmados. Nenhuma alteração foi salva.");
           store.put(blob, "receipt:" + id);
         }
         store.put(next, "preferences");

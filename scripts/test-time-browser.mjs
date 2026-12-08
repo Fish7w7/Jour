@@ -68,7 +68,7 @@ try {
   const label = (name) => page.getByLabel(name, { exact: true });
   const settings = async () => {
     await click("Abrir ajustes");
-    await click("Ponto pessoal", page.getByRole("dialog"));
+    await click(/^Ponto pessoal/, page.getByRole("dialog"));
   };
   await time("15:00");
   await page.goto("http://127.0.0.1:" + server.address().port);
@@ -190,7 +190,7 @@ try {
   await selection;
   await page.locator(".proof-select input").first().uncheck();
   await page.locator(".proof-open").first().click();
-  await page.getByAltText("Comprovante original").waitFor();
+  await page.getByAltText("Fotografia original").waitFor();
   await shot("12-central-comprovantes");
   await click("Fechar painel");
   const filesDownload = page.waitForEvent("download");
@@ -273,14 +273,14 @@ try {
   await page.addStyleTag({ content: "html{font-size:125%}" });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await click("Abrir ajustes");
-  await click("Dados e backup", page.getByRole("dialog"));
-  await label("Incluir fotos em ZIP").check();
+  await click(/Dados e armazenamento/, page.getByRole("dialog"));
+  await label("Formato do backup").selectOption("zip");
   const zip = page.waitForEvent("download");
   await click("Exportar backup ZIP");
   const archive = await zip;
   await archive.saveAs(".work/ponto-backup.zip");
   await page.locator("input[type=file]").setInputFiles(".work/ponto-backup.zip");
-  await page.getByText(/2 jornadas e 2 fotos/).waitFor();
+  await page.getByText(/2 jornadas · 2 comprovantes · 2 fotografias/).waitFor();
   await click("Substituir dados");
   await page.getByText("Backup importado.").waitFor();
   await click("Fechar painel");

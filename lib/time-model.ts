@@ -48,6 +48,11 @@ const daySchema = z.object({
 });
 export type Journey = z.infer<typeof daySchema>;
 const id = z.uuid();
+const imageIdentity = z.object({
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+  mime: z.enum(["image/png", "image/jpeg", "image/webp"]),
+  size: z.number().int().positive(),
+});
 const receiptSchema = z.object({
   id,
   date: dateField,
@@ -69,10 +74,17 @@ const receiptSchema = z.object({
   size: z.number().int().nonnegative(),
   linked: z.boolean(),
   photo: z.boolean(),
+  absence: z.enum(["removed", "data-only", "omitted", "unavailable"]).optional(),
+  attachedImage: imageIdentity.optional(),
+  initiallyDataOnly: z.literal(true).optional(),
+  storageHistory: z.array(z.object({
+    at: stamp, action: z.enum(["removed", "attached"]), hash: imageIdentity.shape.hash,
+    origin: z.enum(["individual", "batch"]), revision: id,
+  })).max(10000).optional(),
   checked: z.boolean(),
   reason: note,
   added: stamp,
-});
+}).refine(r => !r.photo || !r.absence);
 export type Receipt = z.infer<typeof receiptSchema>;
 export const reminderNames = {
   entryBefore: "Entrada antecipada",
@@ -111,6 +123,7 @@ const config = z.object({
   exact: z.boolean(),
   rules: rulesSchema,
   images: z.boolean(),
+  retention: z.enum(["photo", "data", "ask"]).optional(),
   grayscale: z.boolean(),
 });
 export type TimeConfig = z.infer<typeof config>;
@@ -149,7 +162,9 @@ export const emptyTracker: Tracker = {
   receipts: {},
   reviews: {},
 };
+export type PhotoChecks = Record<string, { size: number; mime: string } | null>;
 export type WriteTracker = (
   update: (t: Tracker) => Tracker,
   photos?: Record<string, Blob>,
+  checks?: PhotoChecks,
 ) => Promise<boolean>;

@@ -2,41 +2,50 @@
 
 import { useEffect, useRef, useState } from "react";
 import { resolveAppearance, type Appearance } from "../lib/appearance";
-import { annualDate, capitalize, formatDate, saoPauloToday, week } from "../lib/dates";
+import { annualDate, capitalize, saoPauloToday } from "../lib/dates";
 import { notificationDefaults } from "../lib/notifications";
-import { agendaDay, defaultDatePreference, defaultPreferences, nextCommitment, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
-import { storageMessage, readPreferences, savePreferences } from "../lib/storage";
+import { agendaDay, defaultDatePreference, defaultPreferences, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
+import { photoInventory, storageMessage, readPreferences, savePreferences } from "../lib/storage";
 import { usePwa } from "../lib/use-pwa";
 import { usePush } from "../lib/use-push";
+import { PhotoManager } from "./photo-manager";
 import { BackupPanel } from "./backup-panel";
 import { DatesView } from "./dates-view";
 import { Icon } from "./icon";
 import { InstallGuide, InstallInvite } from "./install-guide";
 import { NotificationPanel } from "./notification-settings";
 import { CalendarScreen } from "./calendar-screen";
-import { TimeScreen,TimeToday } from "./time-screen";
+import dynamic from "next/dynamic";
+import { AppNavigation, useVisualKeyboard, type Tab } from "./navigation";
+import { AppBack, useBackStep, useBrowserBack } from "./app-back";
 import { TimeSettings } from "./time-settings";
-import { emptyTracker,type WriteTracker } from "../lib/time-model";
-import { mergeBackup } from "../lib/time-files";
+import { emptyTracker, type PhotoChecks, type WriteTracker } from "../lib/time-model";
+import { canRecover, mergeBackup } from "../lib/time-files";
 import { CalendarSettings } from "./calendar-settings";
 import { calendarDefaults, type CalendarPreferences } from "../lib/calendar-preferences";
-import { CountSummary, Following, Hero, SectionHeading, WeekStrip } from "./schedule-views";
+import { TodayView } from "./today-view";
+import { useCivilMinute } from "./civil-clock";
+import { CreationOptions, ItemDetails, PersonalForm } from "./calendar-actions";
+import { maxPersonalEvents, personalLabels, type CalendarItem, type PersonalEvent } from "../lib/calendar";
+import type { TrackingTarget } from "../lib/today";
 import { BirthdayForm, DateForm, Details, OverrideForm, Sheet } from "./sheets";
 import { Settings, type Release } from "./settings";
+import { Button, Feedback } from "./ui";
+import { changedSettings, mergeSettings, SettingsConflict } from "../lib/settings-persistence";
 
-const tabs = [
-  { id: "today", name: "Hoje" },
-  { id: "calendar", name: "Calendário" },
-  { id: "tracking", name: "Ponto" },
-  { id: "dates", name: "Datas" },
-] as const;
-type Tab = typeof tabs[number]["id"];
+const TimeScreen = dynamic(() => import("./time-screen").then(module => module.TimeScreen), {
+  loading: () => <Feedback tone="loading">Abrindo Ponto pessoal…</Feedback>,
+});
+
 type Overlay =
   | { kind: "settings" }
   | { kind: "install" }
   | { kind: "details" | "override"; date: string }
   | { kind: "birthday"; birthday?: Birthday; date?: string }
-  | { kind: "important"; title: string; date: string };
+  | { kind: "important"; title: string; date: string }
+  | { kind: "routine-create"; date: string }
+  | { kind: "routine-item"; item: CalendarItem }
+  | { kind: "routine-edit"; date: string; type: PersonalEvent["type"]; initial?: PersonalEvent };
 
 export function Agenda({ initialToday, releases }: { initialToday: string; releases: Release[] }) {
   const [today, setToday] = useState(initialToday);
@@ -45,6 +54,11 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
   const [calendarDate, setCalendarDate] = useState<string>();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const [trackingDate,setTrackingDate]=useState<string>();
+  const [trackingOrigin, setTrackingOrigin] = useState<{ tab: "calendar" | "today"; scroll: number; trigger?: HTMLElement }>();
+  const [tabTrail, setTabTrail] = useState<Tab[]>([]);
+  const registerBack = useBrowserBack();
+  useVisualKeyboard();
+  const [trackingTarget, setTrackingTarget] = useState<TrackingTarget>("journey");
   const [overlay, setOverlay] = useState<Overlay>();
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [appearancePreview, setAppearancePreview] = useState<Appearance>();
@@ -52,24 +66,28 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
   const [saving, setSaving] = useState(false);
   const [storageError, setStorageError] = useState("");
   const mainRef = useRef<HTMLElement>(null);
+  const [moduleFocus, setModuleFocus] = useState<"dates" | "personal-calendar">();
   const savingRef = useRef(false);
+  const dateDraft = useRef(false);
+  const hadOverlay = useRef(false);
+  useEffect(() => {
+    dateDraft.current = false;
+    const closing = hadOverlay.current && !overlay;
+    hadOverlay.current = !!overlay;
+    if (closing) {
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement === document.body)
+          Array.from(mainRef.current?.querySelectorAll<HTMLElement>("h1") ?? []).find(heading => !heading.closest("[hidden]"))?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [overlay]);
   const pwa = usePwa();
   const push = usePush(pwa, preferences, ready);
   const appearance = resolveAppearance(preferences);
-  const { theme, accent, cardStyle } = appearancePreview ?? appearance;
+  const { theme, accent, cardStyle, density } = appearancePreview ?? appearance;
 
-  useEffect(() => {
-    const update = () => setToday(saoPauloToday());
-    update();
-    const timer = window.setInterval(update, 1000);
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("pageshow", update);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", update);
-      window.removeEventListener("pageshow", update);
-    };
-  }, []);
+  useCivilMinute(at => setToday(saoPauloToday(at)));
 
   useEffect(() => {
     let active = true;
@@ -99,19 +117,39 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     document.documentElement.dataset.accent = accent;
   }, [accent]);
 
-  async function persist(update: (current: Preferences) => Preferences, close = true, photos:Record<string,Blob>={}) {
+  useEffect(() => { document.documentElement.dataset.density = density; }, [density]);
+
+  useEffect(() => {
+    if (!moduleFocus || overlay) return;
+    const frame = requestAnimationFrame(() => {
+      const selector = moduleFocus === "dates" ? "#upcoming-dates-title" : ".cal-add";
+      mainRef.current?.querySelector<HTMLElement>(selector)?.focus();
+      setModuleFocus(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [moduleFocus, overlay]);
+
+  async function reportStorageFailure(error: unknown) {
+    if (error instanceof SettingsConflict) {
+      const stored = await readPreferences().catch(() => undefined);
+      if (stored) setPreferences(stored);
+    }
+    setStorageError(storageMessage(error));
+  }
+
+  async function persist(update: (current: Preferences) => Preferences, close = true, photos:Record<string,Blob>={}, checks?: PhotoChecks) {
     if (!ready || savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     setStorageError("");
     try {
-      const saved=await savePreferences(update, defaultPreferences,photos);
+      const saved=await savePreferences(update, defaultPreferences,photos,checks);
       setPreferences(saved);
       if(tab==="tracking"&&!saved.tracking?.config.enabled)setTab("today");
       if (close) setOverlay(undefined);
       return true;
     } catch (e) {
-      setStorageError(storageMessage(e));
+      await reportStorageFailure(e);
       return false;
     } finally {
       savingRef.current = false;
@@ -119,36 +157,79 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     }
   }
 
-  async function saveCalendar(patch: Partial<CalendarPreferences>) {
+  async function saveCalendar(patch: Partial<CalendarPreferences> | ((current: CalendarPreferences) => CalendarPreferences)) {
     if (!ready) return false;
     // Each transaction merges its own changes with the latest committed preferences.
     try {
-      const stored = await savePreferences(current => ({
-        ...current, calendar: { ...(current.calendar ?? calendarDefaults), ...patch },
-      }), defaultPreferences);
+      const stored = await savePreferences(current => {
+        const calendar = current.calendar ?? calendarDefaults;
+        return { ...current, calendar: typeof patch === "function" ? patch(calendar) : { ...calendar, ...patch } };
+      }, defaultPreferences);
       setPreferences(stored);
       setStorageError("");
       return true;
-    } catch {
-      setStorageError("Não foi possível salvar as preferências do calendário.");
+    } catch (error) {
+      await reportStorageFailure(error);
       return false;
     }
   }
 
   const scanGuard = useRef<(() => boolean) | null>(null);
-  function navigate(target: Tab) {
-    if (target !== tab && scanGuard.current && !scanGuard.current()) return;
-    if (target === "today") setWeekDate(undefined);
+  function navigate(target: Tab, fromHistory = false): boolean {
+    if (target === tab) return true;
+    if (scanGuard.current && !scanGuard.current()) return false;
+    const returning = trackingOrigin?.tab === target ? trackingOrigin : undefined;
+    if (target !== "tracking") setTrackingOrigin(undefined);
+    setTabTrail(trail => fromHistory || (returning && trail.at(-1) === target) ? trail.slice(0, -1) : [...trail, tab]);
     setTab(target);
     mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    requestAnimationFrame(() => {
+      if (returning) {
+        mainRef.current?.scrollTo({ top: returning.scroll, behavior: "instant" });
+        if (returning.trigger?.isConnected) returning.trigger.focus({ preventScroll: true });
+      } else if (fromHistory) {
+        document.querySelector<HTMLElement>('[data-destination="' + target + '"]')?.focus({ preventScroll: true });
+      }
+    });
+    return true;
   }
 
-  const writeTracker:WriteTracker=(update,photos)=>persist(current=>{
+  useBackStep(tabTrail.length > 0, () => {
+    const target = tabTrail.at(-1);
+    if (target === "tracking" && !preferences.tracking?.config.enabled) {
+      setTabTrail(trail => trail.slice(0, -1));
+    } else if (target) navigate(target, true);
+  }, 0, registerBack);
+
+  const writeTracker:WriteTracker=(update,photos,checks)=>persist(current=>{
     if(JSON.stringify(current.overrides)!==JSON.stringify(preferences.overrides))throw Error("A programação mudou. Recarregue antes de registrar.");
     if(current.tracking?.config.enabled!==preferences.tracking?.config.enabled)throw Error("O módulo mudou em outra aba. Recarregue antes de salvar.");
     return {...current,tracking:update(current.tracking??emptyTracker)};
-  },false,photos);
-  function openTracking(date:string){setTrackingDate(date);navigate("tracking");}
+  },false,photos,checks);
+  function openTracking(date: string, target: TrackingTarget = "journey") {
+    const origin = tab === "calendar" || tab === "today" ? { tab, scroll: mainRef.current?.scrollTop ?? 0,
+      trigger: document.activeElement instanceof HTMLElement ? document.activeElement : undefined } : undefined;
+    if (!navigate("tracking")) return;
+    setTrackingOrigin(origin);
+    setTrackingDate(date);
+    setTrackingTarget(target);
+  }
+  function editCalendarItem(item: CalendarItem) {
+    if (item.source === "birthday") {
+      const birthday = preferences.birthdays.find(value => value.id === item.sourceId);
+      if (birthday) setOverlay({ kind: "birthday", birthday });
+    } else if (item.source === "important") {
+      setOverlay({ kind: "important", date: item.date, title: item.title });
+    } else if (item.source === "personal" && item.personalType) {
+      const initial = preferences.personalEvents?.find(value => value.id === item.sourceId);
+      if (initial) setOverlay({ kind: "routine-edit", date: item.date, type: item.personalType, initial });
+    } else setOverlay({ kind: "override", date: item.date });
+  }
+  function openRoutineItem(item: CalendarItem) {
+    if (item.source === "personal") setOverlay({ kind: "routine-item", item });
+    else if (item.source === "official" || item.source === "override") openDetails(item.date);
+    else editCalendarItem(item);
+  }
   function openDetails(date: string) {
     setOverlay({ kind: "details", date });
   }
@@ -164,16 +245,13 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     birthdayNames: birthdaysOn(date).map(({ name }) => name),
     extraDates: extraDatesOn(date).map(({ title }) => title),
   });
-  const selectedWeek = weekDate && week(today).includes(weekDate) ? weekDate : today;
-  const heroEntry = lookup(selectedWeek);
-  const hasHeroDetails = tab === "today" && (
-    heroEntry.event.kind !== "free" || heroEntry.personal || heroEntry.event.notes?.trim() ||
-    birthdaysOn(selectedWeek).length > 0 || extraDatesOn(selectedWeek).length > 0
-  );
-  const isOtherDay = tab === "today" && selectedWeek !== today;
+  const selectedWeek = weekDate ?? today;
   const important = upcomingDates(today);
   const blocked = !ready || saving;
-  const closeOverlay = () => { if (!savingRef.current) setOverlay(undefined); };
+  const closeOverlay = () => {
+    if (savingRef.current || (dateDraft.current && !window.confirm("Descartar as alterações deste formulário?"))) return;
+    setOverlay(undefined);
+  };
 
   function getSheet() {
     switch (overlay?.kind) {
@@ -201,28 +279,63 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
             })} />,
         };
       }
+      case "routine-create":
+        return { title: "Adicionar à programação", content: <div className="cal-actions">
+          <CreationOptions onAdd={type => setOverlay({ kind: "routine-edit", date: overlay.date, type })} />
+          <Button variant="text" onClick={() => setOverlay({ kind: "override", date: overlay.date })}>Ajustar programação do dia</Button>
+        </div> };
+      case "routine-item":
+        return { title: overlay.item.label, content: <ItemDetails item={overlay.item} onEdit={() => editCalendarItem(overlay.item)} /> };
+      case "routine-edit": {
+        const { initial, date, type } = overlay;
+        const guard = (current: Preferences) => {
+          if (initial && JSON.stringify(current.personalEvents?.find(item => item.id === initial.id)) !== JSON.stringify(initial))
+            throw new SettingsConflict("O item mudou. Reabra os detalhes para editar.");
+        };
+        return { title: (initial ? "Editar " : "Adicionar ") + personalLabels[type].toLocaleLowerCase("pt-BR"),
+          content: <PersonalForm date={date} type={type} initial={initial} count={preferences.personalEvents?.length ?? 0} pending={blocked}
+            onSave={value => void persist(current => {
+              guard(current);
+              const others = (current.personalEvents ?? []).filter(item => item.id !== value.id);
+              if (others.length >= maxPersonalEvents) throw Error("O calendário atingiu o limite de itens pessoais.");
+              return { ...current, personalEvents: [...others, value] };
+            })}
+            onDelete={() => void persist(current => {
+              guard(current);
+              return { ...current, personalEvents: current.personalEvents?.filter(item => item.id !== initial?.id) };
+            })} /> };
+      }
       case "birthday": {
         const { birthday } = overlay;
+        const checkBirthday = (current: Preferences) => {
+          if (birthday && JSON.stringify(current.birthdays.find(value => value.id === birthday.id)) !== JSON.stringify(birthday))
+            throw new SettingsConflict("O aniversário mudou. Reabra o painel para editar.");
+        };
         return {
           title: birthday ? "Editar aniversário" : "Novo aniversário",
           content: <BirthdayForm birthday={birthday} initialDate={overlay.date} today={today} pending={blocked}
             onSave={async value => {
-              const saved = await persist(current => ({
-                ...current, birthdays: [...current.birthdays.filter(({ id }) => id !== value.id), value],
-              }));
+              const saved = await persist(current => {
+                checkBirthday(current);
+                return { ...current, birthdays: [...current.birthdays.filter(({ id }) => id !== value.id), value] };
+              });
               if (saved && overlay.date) setCalendarDate(annualDate(Number(overlay.date.slice(0, 4)), value.month, value.day));
             }}
-            onDelete={() => void persist((current) => ({
-              ...current, birthdays: current.birthdays.filter(({ id }) => id !== birthday?.id),
-            }))} />,
+            onDelete={() => void persist(current => {
+              checkBirthday(current);
+              return { ...current, birthdays: current.birthdays.filter(({ id }) => id !== birthday?.id) };
+            })} />,
         };
       }
       case "important": {
         const { title, date } = overlay;
+        const base = preferences.dates[title] ?? defaultDatePreference;
         return {
           title,
-          content: <DateForm date={date} today={today} pending={blocked} preference={preferences.dates[title] ?? defaultDatePreference}
-            onSave={(value) => void persist((current) => ({ ...current, dates: { ...current.dates, [title]: value } }))} />,
+          content: <DateForm id="date-preferences-form" date={date} today={today} preference={base}
+            onSave={(value, base) => void persist(current => ({
+              ...current, dates: { ...current.dates, [title]: mergeSettings(current.dates[title] ?? defaultDatePreference, base, changedSettings(base, value)) },
+            }))} />,
         };
       }
     }
@@ -230,41 +343,22 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
 
   const sheet = getSheet();
 
-  return <div className="app-frame">
-    <header className="app-header">
-      <div className="brand"><img className="brand-icon" alt="" src="/icon-192.png" width="38" height="38" />
-        <span><strong>Jour</strong></span>
-      </div>
-      <div className="flex items-center gap-3">
-        {!pwa.online && <span className="offline-pill" role="status"><Icon name="offline" size={16} /> Offline</span>}
-        <button type="button" className="icon-button settings-button" aria-label={pwa.updateAvailable ?
-          "Abrir ajustes, atualização disponível" : "Abrir ajustes"} onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true });
-          setOverlay({ kind: "settings" });
-        }}><Icon name="settings" />
-          {pwa.updateAvailable && <span className="update-dot" aria-hidden="true" />}
-        </button>
-      </div>
-    </header>
-    <main className="app-main" id="main" ref={mainRef}>
-      {tab === "today" && <div className="page-heading">
-        <div className={isOtherDay ? "selected-day-heading" : undefined}>
-          <p className="eyebrow">{formatDate(selectedWeek, { weekday: "long", day: "numeric", month: "long" })}</p>
-          {isOtherDay && <button type="button" className="text-button" onClick={() => setWeekDate(undefined)}>
-            Voltar para hoje
-          </button>}
-        </div>
-        <h1>{isOtherDay ? "Dia selecionado" : tabs.find(({ id }) => id === tab)?.name}</h1>
-      </div>}
+  return <AppBack.Provider value={registerBack}><div className="app-frame">
+    <a className="skip-main" href="#main" onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>Ir para o conteúdo</a>
+    <AppNavigation tab={tab} tracking={!!preferences.tracking?.config.enabled} online={pwa.online} update={pwa.updateAvailable}
+      onSettings={() => setOverlay({ kind: "settings" })} onSelect={target => {
+        if (target === "tracking" && tab !== target) setTrackingTarget("journey");
+        navigate(target);
+      }} />
+    <main className="app-main" id="main" ref={mainRef} tabIndex={-1}>
+      <div className="app-content" data-screen={tab}>
       {storageError && !overlay && <p role="alert" className="storage-alert">{storageError}</p>}
-      {tab === "today" && <div className="today-layout">
-        <div className="stack">
-          <Hero today={today} selected={selectedWeek} entry={heroEntry} style={cardStyle}
-            onDetails={hasHeroDetails ? () => openDetails(selectedWeek) : undefined} />
-          <section>
-            <SectionHeading title="Sua semana" />
-            <WeekStrip selected={selectedWeek} today={today} onSelect={setWeekDate} lookup={lookup} />
-          </section>
+      {(tab === "today" || trackingOrigin?.tab === "today") && <div hidden={tab !== "today"}><TodayView active={tab === "today"} today={today} date={selectedWeek} onSelect={date => setWeekDate(date === today ? undefined : date)}
+        preferences={preferences} style={cardStyle} onDetails={openDetails} onItem={openRoutineItem}
+        onCreate={date => setOverlay({ kind: "routine-create", date })} onTracking={openTracking}
+        onDates={() => navigate("dates")} onImportant={item => setOverlay({ kind: "important", ...item })}
+        onBirthday={birthday => setOverlay({ kind: "birthday", birthday })}
+        notices={(pwa.showUpdateCard || pwa.updateError || pwa.showInstallInvite) && <>
           {pwa.showUpdateCard && <section className="update-card" aria-labelledby="update-title">
             <span className="install-tile"><Icon name="download" size={21} /></span>
             <div className="update-copy">
@@ -283,58 +377,62 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
           {!pwa.updateAvailable && !pwa.applyingUpdate && pwa.updateError && <p role="alert" className="form-error">{pwa.updateError}</p>}
           {!pwa.showUpdateCard && pwa.showInstallInvite && <InstallInvite onOpen={() => setOverlay({ kind: "install" })}
             onDismiss={pwa.dismissInstallInvite} />}
-        </div>
-        <div className="stack">
-          <TimeToday p={preferences} date={selectedWeek} open={()=>openTracking(selectedWeek)}/>
-          <Following entry={nextCommitment(selectedWeek, preferences.overrides)} onOpen={openDetails} />
-          <CountSummary today={today} next={important[0]} onDates={() => navigate("dates")} />
-        </div>
-      </div>}
-      {tab === "calendar" && <CalendarScreen key={[calendarRevision, preferences.calendar?.defaultView ?? "month", preferences.calendar?.rememberView ?? false, preferences.calendar?.rememberFilters ?? true].join("-")} today={today} preferences={preferences} pending={blocked} saving={saving}
+        </>} /></div>}
+      {(tab === "calendar" || trackingOrigin?.tab === "calendar") && <div hidden={tab !== "calendar"}><CalendarScreen active={tab === "calendar"} key={[calendarRevision, preferences.calendar?.defaultView ?? "month", preferences.calendar?.rememberView ?? false, preferences.calendar?.rememberFilters ?? true].join("-")} today={today} preferences={preferences} pending={blocked} saving={saving}
         selected={calendarDate ?? today} onSelect={date => setCalendarDate(date === today ? undefined : date)} error={storageError}
         onWrite={update => persist(update, false)} onSettings={patch => void saveCalendar(patch)}
         onTracking={openTracking}
         onBirthday={date => setOverlay({ kind: "birthday", date })}
-        onAdjust={date => setOverlay({ kind: "override", date })} onLegacyEdit={item => {
-          if (item.source === "birthday") {
-            const birthday = preferences.birthdays.find(value => value.id === item.sourceId);
-            if (birthday) setOverlay({ kind: "birthday", birthday });
-          } else if (item.source === "important") setOverlay({ kind: "important", date: item.date, title: item.title });
-          else setOverlay({ kind: "override", date: item.date });
-        }} />}
-      {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen scanGuard={scanGuard} today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
+        onAdjust={date => setOverlay({ kind: "override", date })} onLegacyEdit={editCalendarItem} /></div>}
+      {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen returnTo={trackingOrigin?.tab === "calendar" ? "Calendário" : trackingOrigin?.tab === "today" ? "Hoje" : undefined}
+        onReturn={trackingOrigin ? () => navigate(trackingOrigin.tab) : undefined} initialTarget={trackingTarget} scanGuard={scanGuard} today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
       {tab === "dates" && <DatesView today={today} important={important} preferences={preferences}
         onDate={(item) => setOverlay({ kind: "important", ...item })} onBirthday={(birthday) => setOverlay({ kind: "birthday", birthday })} />}
-    </main>
-    <nav className="tab-dock" aria-label="Navegação principal">
-      <div className="tab-bar" data-ponto={!!preferences.tracking?.config.enabled}>
-        {tabs.filter(t=>t.id!=="tracking"||preferences.tracking?.config.enabled).map(({ id, name }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined}
-          onClick={() => navigate(id)}><Icon name={id==="tracking"?"punch":id} size={23} /><span>{name}</span></button>)}
       </div>
-    </nav>
-    {overlay?.kind === "settings" ? <Settings appearance={appearance} previewKind={heroEntry.event.kind}
-      onAppearancePreview={setAppearancePreview} pending={blocked || push.busy} pwa={pwa} push={push} releases={releases}
-      error={storageError} onClose={closeOverlay}
-      onAppearanceSave={(value) => persist((current) => ({ ...current, ...value }), false)}
+    </main>
+    {overlay?.kind === "settings" ? <Settings appearance={appearance} preferences={preferences}
+      onAppearancePreview={setAppearancePreview} pending={blocked} pwa={pwa} push={push} releases={releases}
+      error={storageError} onClose={closeOverlay} onOpenModule={module => {
+        if (navigate(module === "dates" ? "dates" : "calendar")) { setModuleFocus(module); closeOverlay(); }
+      }}
+      onAppearanceSave={(base, value) => persist((current) => ({ ...current,
+        ...mergeSettings(resolveAppearance(current), base, changedSettings(base, value)),
+      }), false)}
       tracking={<TimeSettings beforeDisable={()=>scanGuard.current?.() ?? true} t={preferences.tracking??emptyTracker} write={writeTracker} pending={blocked}/>}
       calendar={<CalendarSettings value={preferences.calendar ?? calendarDefaults} pending={blocked} onSave={saveCalendar} />}
       notifications={<NotificationPanel push={push} online={pwa.online} pending={blocked} settings={preferences.notifications}
-        onSave={(updates) => void persist((current) => ({
-          ...current, notifications: { ...(current.notifications ?? notificationDefaults), ...updates },
+        onSave={(base, updates) => persist((current) => ({
+          ...current, notifications: mergeSettings(current.notifications ?? notificationDefaults, base, updates),
         }), false)} />}
+      photos={<PhotoManager preferences={preferences} write={writeTracker} />}
       backup={<BackupPanel today={today} preferences={preferences} pending={blocked}
-        onImport={async (imported,photos,merge) => {
+        onImport={async (imported,photos,merge,base) => {
           if (scanGuard.current && !scanGuard.current()) return false;
+          let missing = new Set<string>();
+          let additions = photos;
+          if (merge) {
+            try {
+              const { files } = await photoInventory();
+              missing = new Set(Object.keys(photos).filter(id => !files[id]));
+              additions = Object.fromEntries(Object.entries(photos).filter(([id]) =>
+                canRecover(base.tracking?.receipts[id], imported.tracking!.receipts[id], missing.has(id))));
+            } catch(e) { await reportStorageFailure(e); return false; }
+          }
           const success = await persist(current=>{
-            if(JSON.stringify(current)!==JSON.stringify(preferences))throw Error("Os dados mudaram durante a revisão. Reabra o backup antes de restaurar.");
-            return merge?mergeBackup(current,imported):imported;
-          }, false,photos);
+            if(JSON.stringify(current)!==JSON.stringify(base))throw new SettingsConflict("Os dados mudaram durante a revisão. Reabra o backup antes de restaurar.");
+            return merge?mergeBackup(current,imported,missing):imported;
+          }, false,additions,merge ? Object.fromEntries(Object.keys(additions).map(id => [id, null])) : undefined);
           if (success) setCalendarRevision(current => current + 1);
           return success;
         }} />} /> : sheet && <Sheet title={capitalize(sheet.title)}
-      variant={overlay?.kind === "important" ? "important-date" : undefined} onClose={closeOverlay}>
+      variant={overlay?.kind === "important" ? "important-date" : undefined} onClose={closeOverlay}
+      actions={overlay?.kind === "important" && <Button type="submit" form="date-preferences-form" disabled={blocked}>
+        <Icon name="check" size={18} /> Salvar preferências
+      </Button>}>
       {storageError && <p role="alert" className="storage-alert">{storageError}</p>}
-      {sheet.content}
+      <div onChange={() => { if (overlay && ["birthday", "important", "routine-edit", "override"].includes(overlay.kind)) dateDraft.current = true; }}>
+        {sheet.content}
+      </div>
     </Sheet>}
-  </div>;
+  </div></AppBack.Provider>;
 }

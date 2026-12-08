@@ -1,5 +1,49 @@
 # Histórico de versões
 
+## 1.10.0 — Experience & Design Rework
+
+### Jour Design System
+
+- Tokens centralizados de cor, tipografia, espaçamento, densidade e movimento. Botões, formulários, listas, seletores, feedback e painéis compartilham os mesmos padrões. Os temas claro e escuro usam cores semânticas, com foco visível e contraste revisto.
+
+### Ajustes e personalização
+
+- A busca abre diretamente a configuração encontrada. As linhas mostram valores atuais, preferências independentes salvam imediatamente e formulários pendentes pedem confirmação antes de sair.
+- Aparência oferece prévias de Hoje, Calendário e Ponto, cinco cores de destaque, quatro estilos de cartão e densidades Confortável e Compacta. Notificações, permissões, privacidade, instalação, uso offline e atualizações ganharam páginas próprias.
+
+### Dados e armazenamento
+
+- A central mostra o espaço estimado das fotografias. Filtre por período, exporte uma seleção em ZIP e remova imagens individualmente ou em lote, mantendo datas, horários, NSRs, associações, conferências e histórico. Uma foto removida deixa de estar disponível para consulta e releitura por OCR.
+- Identifique comprovantes sem foto e reanexe uma imagem a um registro existente. Backups JSON e ZIP, restauração e mesclagem respeitam descartes intencionais e verificam falhas e conflitos entre abas.
+
+### Políticas de armazenamento
+
+- **Dados e fotografia** continua sendo o padrão. **Somente dados** guarda os dados confirmados. **Perguntar ao salvar** permite decidir em cada novo salvamento. Essas opções valem para novas digitalizações e preservam as fotos anteriores.
+
+### Hoje
+
+- Faixa semanal, cartão de atividade, situação do Ponto e atalhos acompanham a data consultada. O próximo compromisso considera eventos pessoais e oficiais. A programação cronológica usa o espaço disponível em telas largas.
+
+### Datas
+
+- O cartão do contrato mostra progresso e dias corridos restantes. Favoritos e aniversários têm grupos próprios. O diretório cronológico oferece busca e filtros.
+
+### Calendário
+
+- Mês, Semana e Agenda têm seleção, filtros e indicadores refinados. A programação usa as mesmas linhas de Hoje, identifica simultaneidade e mantém o resumo mensal. Ao voltar de uma jornada, o Calendário recupera o contexto de origem.
+
+### Ponto pessoal
+
+- O cartão da jornada distingue previsão, marcações, tolerância e tempo registrado. Histórico, pendências, biblioteca, estatísticas e conferência semanal ganharam hierarquia mais clara. A biblioteca separa os comprovantes registrados das fotografias disponíveis.
+
+### Navegação e movimento
+
+- Barra flutuante em telas compactas e navegação lateral em telas largas. O redimensionamento preserva o estado. Voltar recupera a origem e o foco, e confirma a saída quando houver rascunho ou digitalização em andamento. As transições respeitam a preferência por movimento reduzido.
+
+### Desempenho e acessibilidade
+
+- O módulo Ponto carrega quando aberto e continua disponível offline após o preparo do cache. O relógio de Hoje acompanha o minuto e pausa quando oculto. Navegação por teclado, foco, contraste, texto ampliado e composição responsiva foram verificados em laboratório.
+
 ## 1.9.1
 
 ### Interface e experiência de usuário

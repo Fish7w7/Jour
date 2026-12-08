@@ -1,7 +1,9 @@
+import { availableFile, usePhotoInventory } from "./photo-manager";
+import { Button } from "./ui";
 import { Icon } from "./icon";
 import { DisclosureTitle } from "./disclosure-title";
-import { useState } from "react";
-import { brDate,addDays, moveMonth, formatDate, monthGrid, week } from "../lib/dates";
+import { useMemo, useState } from "react";
+import { brDate,addDays, capitalize, moveMonth, formatDate, monthGrid, monthLabel, week } from "../lib/dates";
 import { schedule, type Preferences } from "../lib/schedule";
 import { timeStatistics } from "../lib/time-statistics";
 import { duration, punctual } from "../lib/time-tracking";
@@ -52,7 +54,8 @@ export function TimeReport({
       : range === "Personalizado"
         ? [from, to]
         : [ds[0], ds.at(-1)!];
-  const { rows, stats, past } = timeStatistics(p, start, end, today, now);
+  const { rows, stats, past } = useMemo(() => timeStatistics(p, start, end, today, now), [p, start, end, today, now]);
+  const inventory = usePhotoInventory(p, visible && mode === "Estatísticas");
   const shown = rows.filter(
     (r) =>
       (mode !== "Estatísticas" || r.work) &&
@@ -99,6 +102,15 @@ export function TimeReport({
   ]);
   const values = Object.fromEntries(stats),
     proofs = rows.filter((r) => r.work).flatMap((r) => r.proof);
+  const periodProofs = rows.flatMap(row => row.proof);
+  const photos = inventory.data && periodProofs.filter(proof => availableFile(proof, inventory.data?.files)).length;
+  const pendingDays = rows.filter(row => row.problems.length > 0).length;
+  const historyByMonth = new Map<string, typeof shown>();
+  if (mode === "Histórico") for (const row of [...shown].reverse()) {
+    const month = row.d.slice(0, 7), group = historyByMonth.get(month);
+    if (group) group.push(row);
+    else historyByMonth.set(month, [row]);
+  }
   const highlights = [
     ["Práticas previstas", values["Práticas previstas"]],
     ["Jornadas completas", values["Jornadas completas"]],
@@ -250,12 +262,23 @@ export function TimeReport({
       </details>
       {mode === "Estatísticas" ? (
         <>
-          {cards}
+          <section className="stats-snapshot" aria-label="Resumo do período">
+            <div className="stats-lead"><span>Tempo registrado</span><strong>{values["Tempo registrado"]}</strong><small>Em jornadas completas no período</small></div>
+            <dl className="report-kpis">
+              {[
+                ["Jornadas completas", values["Jornadas completas"]],
+                ["Práticas decorridas", values["Práticas decorridas"]],
+                ["Datas com pendências", pendingDays],
+                ["Comprovantes registrados", periodProofs.length],
+                ["Fotografias disponíveis", photos ?? (inventory.error ? "Indisponível" : "Medindo…")],
+              ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+            </dl>
+          </section>
           <small>
             Planejamento do período inteiro · índices acompanhados desde{" "}
             {brDate(p.tracking?.config.startDate ?? schedule.contract.start)}
           </small>
-          <section>
+          <section className="stats-section">
             <h3>Situação das jornadas</h3>
             <small>
               {past.length} {past.length===1?"jornada decorrida":"jornadas decorridas"} no acompanhamento · ocorrências de frequência têm prioridade
@@ -265,13 +288,13 @@ export function TimeReport({
               {Object.entries(groups).map(([k, v]) => (
                 <div key={k}>
                   <span>{k}</span>
-                  <progress value={v} max={past.length || 1} />
+                  <progress aria-label={k + " · " + v + " de " + past.length + " jornadas"} value={v} max={past.length || 1} />
                   <b>{v}</b>
                 </div>
               ))}
             </div>
           </section>
-          <section>
+          <section className="stats-section">
             <h3>Pontualidade</h3>
             {(["entry", "exit"] as const).map((k) => {
               const marks = past.filter((r) => r.j[k]),
@@ -280,7 +303,7 @@ export function TimeReport({
                 <div className="punctual-line" key={k}>
                   <b>{k === "entry" ? "Entrada" : "Saída"}</b>
                   <span>{marks.length ? n + " de " + marks.length + " na tolerância" : "Sem registros"}</span>
-                  <progress max={marks.length || 1} value={n} />
+                  <progress aria-label={(k === "entry" ? "Entrada" : "Saída") + " · " + n + " de " + marks.length + " na tolerância"} max={marks.length || 1} value={n} />
                   <small>Média · {values[k === "entry" ? "Média de entrada" : "Média de saída"]}</small>
                 </div>
               );
@@ -301,7 +324,7 @@ export function TimeReport({
               divergências a revisar
             </p>
           </details>
-          <details>
+          <details className="stats-section">
             <DisclosureTitle>Personalizar relatório</DisclosureTitle>
             {(
               [
@@ -327,12 +350,12 @@ export function TimeReport({
             </label>
           </details>
           <div className="form-columns">
-            <button className="secondary-button" onClick={csv}>
+            <Button variant="secondary" onClick={csv}>
               Exportar CSV
-            </button>
-            <button className="secondary-button" disabled={!summary&&!details&&!metrics} onClick={() => window.print()}>
+            </Button>
+            <Button variant="secondary" disabled={!summary&&!details&&!metrics} onClick={() => window.print()}>
               Imprimir / salvar PDF
-            </button>
+            </Button>
           </div>
           <article className={visible ? "time-print" : "sr-only"} data-summary-only={!details}>
             <header>
@@ -404,42 +427,32 @@ export function TimeReport({
           )}
           {mode === "Pendências"
             ? Array.from(new Set(shown.flatMap((r) => r.problems))).map((problem) => (
-                <section key={problem}>
+                <section key={problem} className="report-group">
                   <h3>{problem}</h3>
                   {shown
                     .filter((r) => r.problems.includes(problem))
                     .reverse()
                     .map((r) => (
-                      <button className="time-row" key={r.d} onClick={() => onResolve(r.d, problem)}>
-                        <b>{brDate(r.d)}</b>
-                        <span>Revisar ›</span>
+                      <button className="time-row" key={r.d} onClick={event => { event.currentTarget.focus(); onResolve(r.d, problem); }}>
+                        <b>{brDate(r.d)} <small>{formatDate(r.d,{weekday:"short"})}</small></b>
+                        <span>Revisar <Icon name="right" size={15} /></span>
                       </button>
                     ))}
                 </section>
               ))
-            : shown
-                .slice()
-                .reverse()
-                .map((r) => (
-                  <button key={r.d} className="time-row history-row" onClick={() => onDay(r.d)}>
-                    <span>
-                      <b>{brDate(r.d)}</b>
-                      <small>{formatDate(r.d, { weekday: "long" })}</small>
-                    </span>
-                    <span>
-                      <b>
-                        {r.j.entry?.time ?? "—"} / {r.j.exit?.time ?? "—"}
-                      </b>
-                      <small>
-                        {r.s.label}
-                        {r.proof.length
-                          ? " · " + r.proof.length + (r.proof.length === 1 ? " anexo" : " anexos")
-                          : ""}
-                        {r.problems.length ? " · Revisar" : ""}
-                      </small>
-                    </span>
-                  </button>
-                ))}
+            : [...historyByMonth].map(([month, records]) => <section key={month} className="report-group">
+                <h3>{capitalize(monthLabel(records[0].d))}</h3>
+                {records.map(({d,j,s,proof,problems}) => <button key={d} type="button" className="time-row history-row" onClick={event => {
+                  event.currentTarget.focus(); onDay(d);
+                }}>
+                  <span><b>{brDate(d)}</b><small>{formatDate(d,{weekday:"long"})}</small></span>
+                  <span><b>{j.entry?.time ?? "—"} / {j.exit?.time ?? "—"}</b>
+                    <small>{s.total !== undefined && duration(s.total) + " · "}{s.label}
+                      {proof.length > 0 && " · " + proof.length + (proof.length === 1 ? " comprovante" : " comprovantes")}</small>
+                    <small>{j.checked ? "Jornada conferida" : problems.length ? "Precisa de revisão" : ""}</small>
+                  </span><Icon name="right" size={15} />
+                </button>)}
+              </section>)}
         </>
       )}
     </section>

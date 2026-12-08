@@ -1,28 +1,24 @@
 import { DisclosureTitle } from "./disclosure-title";
 import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { addDays, capitalize, formatDate, longDate, monday, monthLabel } from "../lib/dates";
-import { emptyDay, itemHours, simultaneous, withinCalendar, type CalendarDay, type CalendarItem, type monthSummary } from "../lib/calendar";
+import { emptyDay, simultaneous, withinCalendar, type CalendarDay, type CalendarItem, type monthSummary } from "../lib/calendar";
 import { categories, categoryLabels, type Category, type Indicator } from "../lib/calendar-preferences";
 import { Indicators } from "./calendar-indicators";
+import { RoutineRow } from "./routine-row";
 import { Icon } from "./icon";
 
 const weekdays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const icons = { hospital: "hospital", senac: "book", holiday: "sparkles", personal: "dates" } as const;
-const personalIcons = { appointment: "calendar", reminder: "bell", note: "edit" } as const;
-function itemIcon(item: CalendarItem) {
-  if (item.source === "birthday") return "gift";
-  return item.personalType ? personalIcons[item.personalType] : icons[item.category];
-}
-
 export function CalendarFilters({ filters, onChange }: { filters: Category[]; onChange: (filters: Category[]) => void }) {
   return <div className="cal-filters" role="group" aria-label="Filtros por categoria">
     {categories.map(category => {
       const active = filters.includes(category);
       return <button type="button" key={category} data-category={category} aria-pressed={active} onClick={() =>
         onChange(active ? filters.filter(value => value !== category) : [...filters, category])}>
-        <span className="cal-filter-check">{active && <Icon name="check" size={10} />}</span>{categoryLabels[category]}
+        <span className="cal-filter-check"><Icon name={active ? "check" : icons[category]} size={13} /></span>{categoryLabels[category]}
       </button>;
     })}
+    {!filters.length && <p role="status" className="cal-filter-empty">Ative uma categoria para ver os compromissos.</p>}
     {filters.length < categories.length && <button type="button" className="cal-reset" onClick={() => onChange(categories)}>Mostrar todas</button>}
   </div>;
 }
@@ -51,13 +47,13 @@ export function DayGrid({ days, selected, today, weekly, indicator, onSelect, tr
   return <div ref={grid} className="cal-grid-wrap" role="group" aria-label={weekly ? "Dias da semana" : "Dias do mês"}>
     <div className="cal-weekdays" aria-hidden="true">{weekdays.map(name => <span key={name}>{name}</span>)}</div>
     <div key={days[0].date} className="cal-grid date-reveal" data-week={weekly} style={{ "--weeks": days.length / 7 } as CSSProperties}>
-      {days.map(({ date, items, visible }) => {
+      {days.map(({ date, items, visible }, index) => {
         const adjacent = !weekly && date.slice(0, 7) !== selected.slice(0, 7);
         const labels = [...new Set(visible.map(item => categoryLabels[item.category]))];
         const description = visible.length > 1 ? visible.length + " itens. " + labels.join(", ") :
           visible.length === 1 ? visible[0].label + " · " + visible[0].title :
           items.length ? "Compromissos ocultos pelos filtros" : "Sem compromissos";
-        return <button type="button" key={date} className="cal-day" data-press-date={date} data-adjacent={adjacent}
+        return <button type="button" key={date} className="cal-day" data-press-date={date} data-adjacent={adjacent} data-weekend={index % 7 >= 5}
           tabIndex={selected === date ? 0 : -1} disabled={!withinCalendar(date)} aria-current={today === date ? "date" : undefined}
           aria-pressed={selected === date} aria-label={longDate(date) + ". " + description+(tracking[date]?". Ponto: "+tracking[date].label:"")}
           onKeyDown={e => keyDown(e, date)} onClick={() => onSelect(date)}>
@@ -70,25 +66,10 @@ export function DayGrid({ days, selected, today, weekly, indicator, onSelect, tr
   </div>;
 }
 
-export function EventList({ items, timeline, onOpen }: { items: CalendarItem[]; timeline?: boolean; onOpen: (item: CalendarItem) => void }) {
-  const overlaps = timeline ? simultaneous(items) : undefined;
-  return <ul className="cal-events" role="list">
-    {items.map(item => <li key={item.id}>
-      <button type="button" className="cal-event" data-category={item.category} onClick={event => {
-        event.currentTarget.focus({ preventScroll: true });
-        onOpen(item);
-      }}>
-        {timeline && <span className="cal-time">{item.startTime ?? "Dia inteiro"}{item.endTime && <span>{item.endTime}</span>}</span>}
-        <span className="cal-event-copy">
-          <span className="cal-event-label"><Icon name={itemIcon(item)} size={13} />{item.label}</span>
-          <strong>{item.title}</strong>
-          {!timeline && <span className="cal-event-sub">{itemHours(item)}</span>}
-          {timeline && overlaps?.has(item.id) && <span className="cal-event-sub">Horário simultâneo</span>}
-          {item.notes && <span className="cal-note-excerpt">{item.notes}</span>}
-        </span>
-        <Icon name="right" size={15} />
-      </button>
-    </li>)}
+export function EventList({ items, onOpen }: { items: CalendarItem[]; onOpen: (item: CalendarItem) => void }) {
+  const overlaps = simultaneous(items);
+  return <ul className="cal-events routine-list" role="list">
+    {items.map(item => <li key={item.id}><RoutineRow item={item} notes simultaneous={overlaps.has(item.id)} onOpen={onOpen} /></li>)}
   </ul>;
 }
 
@@ -104,12 +85,12 @@ export function DayHeading({ date, today, onActions }: { date: string; today: st
   </div>;
 }
 
-export function DayPanel({ day, today, timeline, onActions, onOpen }: {
-  day: CalendarDay; today: string; timeline: boolean; onActions: (date: string) => void; onOpen: (item: CalendarItem) => void;
+export function DayPanel({ day, today, onActions, onOpen }: {
+  day: CalendarDay; today: string; onActions: (date: string) => void; onOpen: (item: CalendarItem) => void;
 }) {
   return <section className="cal-day-panel panel date-reveal" aria-label="Programação do dia">
     <DayHeading date={day.date} today={today} onActions={onActions} />
-    {day.visible.length ? <EventList items={day.visible} timeline={timeline} onOpen={onOpen} /> : <p className="cal-empty">{emptyDay(day)}</p>}
+    {day.visible.length ? <EventList items={day.visible} onOpen={onOpen} /> : <p className="cal-empty">{emptyDay(day)}</p>}
   </section>;
 }
 
@@ -125,8 +106,8 @@ export function AgendaList({ days, start, selected, today, onEarlier, onActions,
       {groups.length > 0 && <p className="cal-empty">{emptyDay(days.find(day => day.date === selected)!)}</p>}</>}
     {groups.map(day => <section key={day.date} data-selected={day.date === selected}>
       <DayHeading date={day.date} today={today} onActions={onActions} />
-      <EventList items={day.visible} timeline onOpen={onOpen} />
-      {tracking[day.date]&&<button className="text-button" onClick={()=>onTracking(day.date)}>Ponto · {tracking[day.date].label}</button>}
+      <EventList items={day.visible} onOpen={onOpen} />
+      {tracking[day.date]&&<button className="text-button" onClick={event => { event.currentTarget.focus(); onTracking(day.date); }}>Ponto · {tracking[day.date].label}</button>}
     </section>)}
     {!groups.length && <p className="cal-empty">{range.some(day => day.items.length)
       ? "Os filtros ocultaram todos os compromissos deste período." : "Nenhum compromisso registrado neste período."}</p>}
@@ -140,12 +121,14 @@ export function MonthSummary({ counts, date }: { counts: ReturnType<typeof month
     ["Dias sem atividade no Hospital ou Senac", counts.inactive], ["Sábados e domingos", counts.weekend],
     ...(counts.outside ? [["Dias fora do período oficial", counts.outside]] : []),
   ];
-  return <details className="panel cal-summary">
-    <DisclosureTitle><Icon name="calendar" size={17} /><span>Resumo mensal</span></DisclosureTitle>
-    <div><p>{capitalize(monthLabel(date))} · Todas as categorias</p>
-      <dl>{rows.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
-    </div>
-  </details>;
+  const [primary, secondary] = [rows.slice(0,4), rows.slice(4)];
+  return <section className="panel cal-summary">
+    <h2>Resumo mensal</h2><p>{capitalize(monthLabel(date))} · Todas as categorias</p>
+    <dl className="cal-summary-primary">{primary.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
+    <details><DisclosureTitle>Mais do período</DisclosureTitle>
+      <dl>{secondary.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
+    </details>
+  </section>;
 }
 
 export function WeekOverview({ days, selected, today, onSelect, onOpen, onActions }: {
@@ -162,12 +145,8 @@ export function WeekOverview({ days, selected, today, onSelect, onOpen, onAction
         <span>{capitalize(formatDate(day.date, { weekday: "short" })).replace(".", "")}</span><b>{Number(day.date.slice(-2))}</b>
         {day.date === today && <small>Hoje</small>}
       </button>
-      <div className="cal-plan-items">{day.visible.length ? day.visible.map(item =>
-        <button type="button" key={item.id} data-category={item.category} className="cal-plan-item" onClick={e => {
-          e.currentTarget.focus({ preventScroll: true }); onOpen(item);
-        }}>
-          <strong>{item.title}</strong><span><Icon name={itemIcon(item)} size={13} />{item.label} · {itemHours(item)}</span>
-        </button>) : <p>{day.items.length ? "Oculto pelos filtros" : emptyDay(day)}</p>}</div>
+      <div className="cal-plan-items">{day.visible.length ? <EventList items={day.visible} onOpen={onOpen} /> :
+        <p>{day.items.length ? "Oculto pelos filtros" : emptyDay(day)}</p>}</div>
     </div>)}
   </section>;
 }

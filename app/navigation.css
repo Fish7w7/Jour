@@ -1,0 +1,70 @@
+/* The same controls occupy the compact dock and the wide rail. */
+.app-frame { grid-template: "brand settings" auto "main main" minmax(0,1fr) "nav nav" auto / minmax(0,1fr) auto; }
+.app-chrome { display: contents; }
+.app-identity { grid-area: brand; min-width: 0; padding-block-start: max(var(--space-4), env(safe-area-inset-top)); align-self: center; padding-inline-start: max(var(--space-4), env(safe-area-inset-left)); }
+.app-header-actions { grid-area: settings; display: flex; align-items: center; gap: var(--space-2);
+  padding-block-start: max(var(--space-4), env(safe-area-inset-top)); padding-inline-end: max(var(--space-4), env(safe-area-inset-right)); }
+.rail-settings-label { display: none; }
+.app-main { grid-area: main; min-width: 0; }
+.app-main:focus { outline: none; }
+.app-content { max-width: 65rem; margin-inline: auto; min-width: 0; }
+.tab-dock { grid-area: nav; }
+.tab-bar [aria-current="page"] svg { stroke-width: 2.2; }
+.tab-bar button { min-inline-size: 0; line-height: 1.25; }
+.tab-bar { box-shadow: 0 2px 14px color-mix(in srgb, var(--ink) 10%, transparent); }
+.skip-main {
+  position: fixed; z-index: 5; inset: max(var(--space-2), env(safe-area-inset-top)) auto auto var(--space-3);
+  background: var(--surface); color: var(--accent); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3);
+  transform: translateY(-180%);
+}
+.skip-main:focus { transform: none; }
+
+@media (min-width: 68rem) {
+  .app-frame { grid-template: "rail main" minmax(0,1fr) / clamp(176px, 16vw, 214px) minmax(0,1fr); }
+  .app-chrome {
+    grid-area: rail; display: flex; flex-direction: column; min-height: 0; overflow: auto;
+    background: var(--surface); border-inline-end: 1px solid var(--line);
+    padding: max(var(--space-6), env(safe-area-inset-top)) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+  }
+  .app-chrome .brand { padding: 0 var(--space-2) var(--space-6); font-size: var(--text-section); letter-spacing: -.03em; }
+  .app-chrome .tab-dock { padding: 0; }
+  .app-chrome .tab-bar { grid-template-columns: minmax(0,1fr); border: 0; box-shadow: none; padding: 0; background: transparent; }
+  .app-chrome .tab-bar button {
+    flex-direction: row; justify-content: flex-start; text-align: start; padding-inline: var(--space-3);
+    gap: var(--space-2); border-radius: var(--radius-control); font-size: var(--text-support);
+  }
+  .app-header-actions { flex-direction: column-reverse; align-items: stretch; padding: var(--space-4) 0 0; }
+  .app-header-actions .settings-button {
+    display: flex; align-items: center;
+    width: 100%; min-height: var(--touch-target); height: auto; justify-content: start; gap: var(--space-2); text-align: start;
+    padding-inline: var(--space-3); border: 0; background: var(--muted-surface); box-shadow: none; font-size: var(--text-support);
+  }
+  .rail-settings-label { display: inline; font-weight: 690; }
+  .app-main { width: 100%; padding-inline: clamp(1.25rem, 3vw, 3rem); }
+}
+@media (max-width: 67.99rem) and (orientation: landscape) and (max-height: 520px) {
+  .app-frame :is(.app-identity,.app-header-actions) { padding-block-start: max(var(--space-1), env(safe-area-inset-top)); }
+  .app-frame .app-main { padding-block-start: var(--space-2); }
+  .app-frame .tab-bar button { flex-direction: row; gap: var(--space-2); }
+}
+@media (max-width: 67.99rem) {
+  :root[data-jour-keyboard] .app-frame { height: var(--visible-height,100dvh); grid-template-rows: auto minmax(0,1fr) 0; }
+  :root[data-jour-keyboard] .app-frame .tab-dock { display: none; }
+  :root[data-jour-keyboard] .sheet[open] {
+    inset: var(--visible-top,0px) 0 auto; max-height: var(--visible-height,100dvh);
+    height: auto; bottom: auto; border-radius: var(--radius-card);
+  }
+  :root[data-jour-keyboard] .sheet.settings-sheet[open] { height: var(--visible-height,100dvh); border-radius: 0; }
+}
+@media (hover:hover) {
+  .tab-bar button:not([aria-current]):hover, .app-header-actions .settings-button:hover { background: var(--muted-surface); color: var(--ink); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-content > :is(div:not([hidden]), .time-screen, .page-heading):first-of-type { animation: page-in var(--motion-navigation) var(--ease-out); }
+}
+@keyframes page-in { from { opacity: .84; } to { opacity: 1; } }
+@media print {
+  body:has(.time-print) .app-frame { display: block; }
+  body:has(.time-print) :is(.app-chrome,.skip-main) { display: none; }
+  body:has(.time-print) .app-content { max-width: none; }
+}

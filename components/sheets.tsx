@@ -1,51 +1,67 @@
+import { useBackStep } from "./app-back";
 import { DisclosureTitle } from "./disclosure-title";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { capitalize, countdown, dateKey, formatDate, longDate, moveMonth } from "../lib/dates";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { capitalize, countdown, dateKey, formatDate, longDate, moveMonth, nextAnnual } from "../lib/dates";
 import { eventHours, kinds, schedule, validBirthday, type Birthday, type DatePreference, type Override, type ScheduleKind } from "../lib/schedule";
 import { personalReminderTime, validTime } from "../lib/notifications";
 import { PersonalReminder } from "./notification-settings";
 import { Icon } from "./icon";
+import { Button, Feedback, SwitchRow } from "./ui";
 import type { Entry } from "./schedule-views";
 
 const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC" });
 const birthdayMonths = Array.from({ length: 12 }, (_, index) =>
   capitalize(monthFormat.format(new Date(Date.UTC(2000, index, 1))).replace(".", "")));
 
-export function Sheet({ title, children, onClose, settings, onBack, returnFocusId, variant }: {
-  title: string; children: ReactNode; onClose: () => void; settings?: boolean; onBack?: () => void; returnFocusId?: string;
-  variant?: "important-date";
+export function Sheet({ title, children, onClose, settings, onBack, backLabel = "Voltar para Ajustes", returnFocusId, restoreScrollTop, variant, actions, onHistoryBack }: {
+  title: string; children: ReactNode; onClose: () => void; settings?: boolean; onBack?: () => void; backLabel?: string;
+  returnFocusId?: string; restoreScrollTop?: number;
+  variant?: "important-date"; actions?: ReactNode; onHistoryBack?: () => void;
 }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const pointerOnBackdrop = useRef(false);
+  useBackStep(true, onHistoryBack ?? onBack ?? onClose, 2);
   useEffect(() => {
     const dialog = ref.current!;
     const opener = document.activeElement;
     dialog.showModal();
     return () => {
       dialog.close();
-      if (opener instanceof HTMLElement) opener.focus();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
   useEffect(() => {
-    if (body.current) body.current.scrollTop = 0;
-    const target = returnFocusId ? document.getElementById(returnFocusId) : heading.current;
-    target?.focus();
-  }, [title, returnFocusId]);
+    if (body.current) body.current.scrollTop = restoreScrollTop ?? 0;
+    const target = returnFocusId && body.current?.querySelector(`#${CSS.escape(returnFocusId)}`);
+    if (target instanceof HTMLElement) {
+      // Reveal the destination and any controls in its section before restoring focus.
+      for (let details = target.parentElement?.closest("details"); details; details = details.parentElement?.closest("details")) {
+        details.open = true;
+      }
+      const control = target.querySelector<HTMLElement>("[data-setting-control]:not(:disabled)");
+      target.scrollIntoView({ block: restoreScrollTop === undefined ? "center" : "nearest", inline: "nearest" });
+      (control ?? target).focus({ preventScroll: true });
+    } else heading.current?.focus({ preventScroll: true });
+  }, [title, returnFocusId, restoreScrollTop]);
   const datePanel = variant === "important-date";
-  return <dialog ref={ref} className={settings ? "sheet settings-sheet" : datePanel ? "sheet date-preferences-sheet" : "sheet"} aria-labelledby="sheet-title"
+  return <dialog ref={ref} className={settings ? "sheet settings-sheet" : datePanel ? "sheet date-preferences-sheet" : "sheet"} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onPointerDown={(event) => { pointerOnBackdrop.current = event.target === event.currentTarget; }}
+    onClick={(event) => { if (pointerOnBackdrop.current && event.target === event.currentTarget) onClose(); }}>
     <div className="sheet-content">
       <div className="sheet-heading">
-        {onBack && <button type="button" className="icon-button settings-back" aria-label="Voltar para Ajustes" onClick={onBack}><Icon name="left" /></button>}
+        {onBack && <Button variant="icon" className="settings-back" aria-label={backLabel} onClick={onBack}><Icon name="left" /></Button>}
         {datePanel ? <div className="date-preferences-title">
           <span className="date-preferences-icon"><Icon name="calendar" size={21} /></span>
-          <div><p className="eyebrow">Data importante</p><h2 id="sheet-title" ref={heading} tabIndex={-1}>{title}</h2></div>
-        </div> : <h2 id="sheet-title" ref={heading} tabIndex={-1}>{title}</h2>}
-        <button type="button" className="icon-button" aria-label="Fechar painel" onClick={onClose}><Icon name="close" /></button>
+          <div><p className="eyebrow">Data importante</p><h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2></div>
+        </div> : <h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2>}
+        <Button variant="icon" aria-label="Fechar painel" onClick={onClose}><Icon name="close" /></Button>
       </div>
-      {settings ? <div ref={body} className="settings-scroll">{children}</div> : children}
+      <div ref={body} className={settings ? "sheet-body settings-scroll" : "sheet-body"}>{children}</div>
+      {actions && <div className="sheet-actions">{actions}</div>}
     </div>
   </dialog>;
 }
@@ -82,7 +98,8 @@ export function OverrideForm({ entry, onSave, onDelete, pending }: {
 }) {
   const event = entry.event;
   const [kind, setKind] = useState(event.kind);
-  const [error, setError] = useState("");
+  const errorId = useId();
+  const [error, setError] = useState<"title" | "time">();
   const timed = kind === "hospital" || kind === "senac";
   function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -92,13 +109,14 @@ export function OverrideForm({ entry, onSave, onDelete, pending }: {
     const startTime = String(fields.get("startTime") ?? "");
     const endTime = String(fields.get("endTime") ?? "");
     if (!title) {
-      setError("Preencha o título da atividade.");
+      setError("title");
       return;
     }
     if (timed && (!startTime || !endTime || startTime >= endTime)) {
-      setError("O horário final precisa ser depois do início.");
+      setError("time");
       return;
     }
+    setError(undefined);
     onSave({ kind, title, ...(notes && { notes }), ...(timed && { startTime, endTime }) });
   }
   return <form className="form-stack" onSubmit={submit}>
@@ -106,15 +124,20 @@ export function OverrideForm({ entry, onSave, onDelete, pending }: {
     <div className="field"><label htmlFor="override-kind">Tipo</label><select id="override-kind" value={kind} onChange={(e) => setKind(e.target.value as ScheduleKind)}>
       {Object.entries(kinds).map(([key, meta]) => <option value={key} key={key}>{meta.label}</option>)}
     </select></div>
-    <label>Título<input required maxLength={100} name="title" defaultValue={event.title} /></label>
+    <label>Título<input required maxLength={100} name="title" defaultValue={event.title}
+      aria-invalid={error === "title" || undefined} aria-describedby={error === "title" ? errorId : undefined}
+      onChange={() => { if (error === "title") setError(undefined); }} /></label>
     {timed && <div className="form-columns">
-      <label>Início<input required name="startTime" type="time" defaultValue={event.startTime ?? "13:00"} /></label>
-      <label>Fim<input required name="endTime" type="time" defaultValue={event.endTime ?? "17:00"} /></label>
+      <label>Início<input required name="startTime" type="time" defaultValue={event.startTime ?? "13:00"}
+        onChange={() => { if (error === "time") setError(undefined); }} /></label>
+      <label>Fim<input required name="endTime" type="time" defaultValue={event.endTime ?? "17:00"}
+        aria-invalid={error === "time" || undefined} aria-describedby={error === "time" ? errorId : undefined}
+        onChange={() => { if (error === "time") setError(undefined); }} /></label>
     </div>}
     <label>Observações<textarea name="notes" maxLength={500} rows={3} defaultValue={event.notes} /></label>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    <button className="primary-button" disabled={pending}>Salvar ajuste</button>
-    {entry.personal && <button className="text-button danger" type="button" disabled={pending} onClick={onDelete}>Restaurar programação oficial</button>}
+    <Feedback id={errorId} tone="error">{error === "time" ? "O horário final precisa ser depois do início." : error === "title" ? "Preencha o título da atividade." : null}</Feedback>
+    <Button type="submit" disabled={pending}>Salvar ajuste</Button>
+    {entry.personal && <Button variant="text" destructive disabled={pending} onClick={onDelete}>Restaurar programação oficial</Button>}
   </form>;
 }
 
@@ -145,6 +168,8 @@ export function BirthdayForm({ birthday, initialDate, today, onSave, onDelete, p
     });
   }
   return <form className="form-stack" onSubmit={submit}>
+    {birthday && <div className="occasion-meta"><Icon name="gift" size={23} /><div><strong>{birthday.name}</strong>
+      <p>{capitalize(longDate(nextAnnual(today, birthday.month, birthday.day)))} · {countdown(today, nextAnnual(today, birthday.month, birthday.day))}</p></div></div>}
     <label>Nome<input name="name" required maxLength={80} defaultValue={birthday?.name} /></label>
     <div className="form-columns birthday-fields">
       <label>Dia<input name="day" type="number" inputMode="numeric" required min={1} max={31} defaultValue={birthday?.day ?? (initialDate && Number(initialDate.slice(-2)))} /></label>
@@ -164,9 +189,10 @@ export function BirthdayForm({ birthday, initialDate, today, onSave, onDelete, p
   </form>;
 }
 
-export function DateForm({ date, today, preference, pending, onSave }: {
-  date: string; today: string; preference: DatePreference; pending: boolean; onSave: (value: DatePreference) => void;
+export function DateForm({ id, date, today, preference, onSave }: {
+  id: string; date: string; today: string; preference: DatePreference; onSave: (value: DatePreference, base: DatePreference) => void;
 }) {
+  const [base] = useState(preference);
   const [error, setError] = useState("");
   const [reminder, setReminder] = useState(preference.reminder);
   const [time, setTime] = useState(preference.reminderTime ?? personalReminderTime);
@@ -174,31 +200,32 @@ export function DateForm({ date, today, preference, pending, onSave }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const reminderTime = fields.get("reminder-time") ?? preference.reminderTime ?? personalReminderTime;
+    const reminderTime = fields.get("reminder-time") ?? base.reminderTime ?? personalReminderTime;
     if (!validTime(reminderTime)) {
       setError("Informe um horário válido para o lembrete.");
       return;
     }
-    onSave({ favorite: fields.has("favorite"), showInCalendar: fields.has("calendar"), reminder: fields.has("reminder"), reminderTime });
+    onSave({ favorite: fields.has("favorite"), showInCalendar: fields.has("calendar"), reminder: fields.has("reminder"), reminderTime }, base);
   }
 
-  return <form className="form-stack date-preferences-form" onSubmit={submit}>
+  return <form id={id} className="form-stack date-preferences-form" onSubmit={submit}>
     <div className="date-preferences-meta">
+      <Icon name={preference.favorite ? "dates" : "calendar"} size={21} />
       <time dateTime={date}>{capitalize(longDate(date))}</time>
-      <span>{countdown(today, date)}</span>
+      <span>{date < today ? "Data passada" : countdown(today, date)}</span>
     </div>
     <fieldset className="date-options">
       <legend>Personalização</legend>
       <div className="date-option-card">
-        <DateSwitch name="favorite" icon="dates" defaultChecked={preference.favorite}>Marcar como favorita</DateSwitch>
-        <DateSwitch name="calendar" icon="calendar" defaultChecked={preference.showInCalendar}>Mostrar no meu calendário</DateSwitch>
+        <SwitchRow name="favorite" icon="dates" defaultChecked={preference.favorite}>Marcar como favorita</SwitchRow>
+        <SwitchRow name="calendar" icon="calendar" defaultChecked={preference.showInCalendar}>Mostrar no meu calendário</SwitchRow>
         <p className="date-calendar-note">A programação oficial continua visível no calendário.</p>
       </div>
     </fieldset>
     <fieldset className="date-options">
       <legend>Notificações</legend>
       <div className="date-option-card">
-        <DateSwitch name="reminder" icon="bell" checked={reminder} onChange={setReminder}>Lembrar no dia</DateSwitch>
+        <SwitchRow name="reminder" icon="bell" checked={reminder} onChange={setReminder}>Lembrar no dia</SwitchRow>
         {reminder && <div className="date-reminder-details">
           <label>Horário do lembrete
             <span className="date-reminder-time">
@@ -210,21 +237,7 @@ export function DateForm({ date, today, preference, pending, onSave }: {
       </div>
     </fieldset>
     {error && <p role="alert" className="form-error">{error}</p>}
-    <button type="submit" className="primary-button date-save" disabled={pending}><Icon name="check" size={18} /> Salvar preferências</button>
   </form>;
-}
-
-export function DateSwitch({ name, icon, children, defaultChecked, checked, onChange }: {
-  name: string; icon: Parameters<typeof Icon>[0]["name"]; children: ReactNode;
-  defaultChecked?: boolean; checked?: boolean; onChange?: (value: boolean) => void;
-}) {
-  return <label className="date-switch">
-    <Icon name={icon} size={18} />
-    <span>{children}</span>
-    <input type="checkbox" role="switch" name={name} className="sr-only" defaultChecked={defaultChecked} checked={checked}
-      onChange={onChange && ((event) => onChange(event.target.checked))} />
-    <span className="date-switch-track" aria-hidden="true" />
-  </label>;
 }
 
 const months = Array.from({ length: 12 }, (_, index) =>

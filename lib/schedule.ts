@@ -24,7 +24,7 @@ export type Birthday = {
   showInCalendar: boolean; reminder: boolean; reminderTime?: string;
 };
 export type DatePreference = { favorite: boolean; showInCalendar: boolean; reminder: boolean; reminderTime?: string };
-export type Preferences = Pick<Appearance, "theme"> & Partial<Pick<Appearance, "accent" | "cardStyle">> & {
+export type Preferences = Pick<Appearance, "theme"> & Partial<Pick<Appearance, "accent" | "cardStyle" | "density">> & {
   birthdays: Birthday[];
   overrides: Record<string, Override>;
   dates: Record<string, DatePreference>;

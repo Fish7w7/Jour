@@ -72,7 +72,7 @@ try {
   const label = (name) => page.getByLabel(name, { exact: true });
   const settings = async () => {
     await click("Abrir ajustes");
-    await click("Ponto pessoal", page.getByRole("dialog"));
+    await click(/^Ponto pessoal/, page.getByRole("dialog"));
   };
   await time("21:00");
   await page.goto("http://127.0.0.1:" + server.address().port);
@@ -225,7 +225,7 @@ try {
   await click("Comprovantes");
   await click("Lista");
   await page.locator(".proof-open").first().click();
-  await page.getByAltText("Comprovante original", { exact: true }).waitFor();
+  await page.getByAltText("Fotografia original", { exact: true }).waitFor();
   await shot("detalhes");
   const dialog = page.getByRole("dialog");
   await click("Jornada", dialog);
@@ -266,7 +266,7 @@ try {
   await page.getByText("Importação parcialmente concluída", { exact: true }).waitFor();
   const count = (name) =>
     page.locator(".completion dt").filter({ hasText: name }).locator("..").locator("dd").innerText();
-  await page.getByText("1 de 3 imagens salvas",{exact:true}).waitFor();
+  await page.getByText("1 de 3 comprovantes salvos · 1 fotografia mantida",{exact:true}).waitFor();
   assert.equal(await count("Falhas de gravação"), "1");
   assert.equal(await count("Imagens ignoradas"), "1");
   await shot("lote");
@@ -277,7 +277,7 @@ try {
   await label("Motivo ou observação").fill("Segundo exemplar fictício");
   await click("Confirmar e salvar");
   await page.getByText("Importação parcialmente concluída", { exact: true }).waitFor();
-  await page.getByText("2 de 3 imagens salvas",{exact:true}).waitFor();
+  await page.getByText("2 de 3 comprovantes salvos · 2 fotografias mantidas",{exact:true}).waitFor();
   await click("Consultar comprovantes importados");
   assert.equal(await page.locator(".proof-open").count(), 2);
   await click("Voltar para Ponto");

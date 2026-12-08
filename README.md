@@ -4,19 +4,17 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.9.1
+## Jour 1.10.0 — Experience & Design Rework
 
-- Calendário mensal, semana em visão geral ou por dia e Agenda. Inclui filtros, indicadores personalizáveis, compromissos, notas e lembretes.
-- Registro pessoal de entrada e saída, conferência semanal, comprovantes com OCR local e relatórios CSV e PDF.
-- Confirmação após digitalizar, releitura de comprovantes existentes e recuperação de itens com erro na importação em lote.
+- **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
+- **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra flutuante em telas compactas vira uma navegação lateral em telas largas.
+- **Ajustes** oferece busca com acesso direto ao resultado. Em **Aparência**, experimente temas, cores de destaque e estilos de cartão nas prévias. Escolha a densidade Confortável ou Compacta.
 
-| Calendário | Semana | Ponto | Comprovantes |
-| --- | --- | --- | --- |
-| ![Calendário mensal](docs/screenshots/v1.9.0/calendario.png) | ![Visão geral da semana](docs/screenshots/v1.9.0/semana.png) | ![Tela do ponto pessoal](docs/screenshots/v1.9.0/ponto.png) | ![Grade de comprovantes fictícios](docs/screenshots/v1.9.0/comprovantes.png) |
+| Hoje no celular | Calendário no desktop |
+| --- | --- |
+| ![Hoje com a barra flutuante](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral](docs/screenshots/navigation/lateral.png) |
 
-[Agenda](docs/screenshots/v1.9.0/agenda.png) · [Jornada em andamento](docs/screenshots/v1.9.0/jornada.png) · [Digitalização](docs/screenshots/v1.9.0/digitalizacao.png) · [Estatísticas](docs/screenshots/v1.9.0/estatisticas.png) · [Tema escuro](docs/screenshots/v1.9.0/escuro.png) · [Desktop](docs/screenshots/v1.9.0/desktop.png) · [Histórico de versões](CHANGELOG.md)
-
-[Capturas da v1.9.1 com dados fictícios](docs/screenshots/v1.9.1) · [Notas da v1.9.1](docs/release-v1.9.1.md)
+[Notas da v1.10.0](docs/release-v1.10.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.9.1)
 
 ## Rodar localmente
 
@@ -37,7 +35,11 @@ Ative o módulo opcional em **Ajustes → Ponto pessoal**. Na programação atua
 
 Em **Início do acompanhamento**, escolha hoje, o início do contrato ou uma data personalizada. Instalações anteriores começam a contabilizar dias vazios a partir da migração e exibem um aviso para conferir essa data. Os registros retroativos permanecem consultáveis. Uma diferença aceita mantém os dois horários e volta à revisão se o registro mudar.
 
-O IndexedDB do navegador guarda jornadas, histórico, conferências e metadados junto às preferências. Cada fotografia original é um Blob separado. A foto e suas referências são gravadas na mesma transação. O backup JSON contém os metadados. O ZIP opcional inclui as fotos e permite verificar seus hashes SHA-256 antes de restaurar. Guarde uma cópia fora do navegador para recuperar as imagens após a remoção dos dados do site.
+O IndexedDB do navegador guarda jornadas, histórico, conferências e metadados junto às preferências. Cada fotografia original é armazenada separadamente. Em **Ajustes → Ponto pessoal → Comprovantes e armazenamento**, escolha **Dados e fotografia** (padrão), **Somente dados** ou **Perguntar ao salvar**. A escolha vale para novas digitalizações e preserva as imagens anteriores.
+
+Em **Gerenciar fotografias**, filtre por período, exporte uma seleção ou remova fotos individualmente ou em lote. Os comprovantes conservam datas, horários, NSRs, associações, conferências e histórico. A imagem removida deixa de estar disponível para consulta e releitura por OCR. Nos detalhes, é possível reanexar uma imagem ao registro existente.
+
+Em **Ajustes → Dados e armazenamento**, exporte um JSON com dados e preferências ou um ZIP com as fotografias disponíveis. O Jour verifica a integridade das imagens do ZIP e aceita backups anteriores. Na mesclagem, respeita as fotos descartadas intencionalmente. Guarde a cópia fora do navegador para recuperá-la se os dados do site forem apagados.
 
 Em **Ponto → Digitalizar comprovante**, fotografe ou importe uma imagem. Ajuste o recorte e confira data, horário e NSR nos trechos ampliáveis. Se houver leituras divergentes, escolha a alternativa que corresponde ao papel ou informe o valor manualmente. Após salvar, abra a jornada, conclua ou digitalize o próximo comprovante. Em lote, consulte o resumo para abrir os comprovantes salvos, resolver associações ou reprocessar apenas os itens com erro.
 

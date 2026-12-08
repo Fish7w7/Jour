@@ -3,6 +3,9 @@ import appPackage from "../package.json";
 import "./globals.css";
 import "./calendar.css";
 import "./time.css";
+import "./settings.css";
+import "./routine.css";
+import "./navigation.css";
 
 export const metadata: Metadata = {
   title: "Jour",
