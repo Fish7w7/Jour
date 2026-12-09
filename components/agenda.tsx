@@ -50,6 +50,9 @@ type Overlay =
 export function Agenda({ initialToday, releases }: { initialToday: string; releases: Release[] }) {
   const [today, setToday] = useState(initialToday);
   const [tab, setTab] = useState<Tab>("today");
+  const [visited, setVisited] = useState<Partial<Record<Tab, boolean>>>({ today: true });
+  const scrollByTab = useRef<Partial<Record<Tab, number>>>({});
+  const [compactHeader, setCompactHeader] = useState(false);
   const [weekDate, setWeekDate] = useState<string>();
   const [calendarDate, setCalendarDate] = useState<string>();
   const [calendarRevision, setCalendarRevision] = useState(0);
@@ -179,13 +182,16 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     if (target === tab) return true;
     if (scanGuard.current && !scanGuard.current()) return false;
     const returning = trackingOrigin?.tab === target ? trackingOrigin : undefined;
+    scrollByTab.current[tab] = mainRef.current?.scrollTop ?? 0;
     if (target !== "tracking") setTrackingOrigin(undefined);
     setTabTrail(trail => fromHistory || (returning && trail.at(-1) === target) ? trail.slice(0, -1) : [...trail, tab]);
     setTab(target);
-    mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    setVisited(current => current[target] ? current : { ...current, [target]: true });
     requestAnimationFrame(() => {
+      const top = returning?.scroll ?? (target === "tracking" ? 0 : scrollByTab.current[target] ?? 0);
+      mainRef.current?.scrollTo({ top, behavior: "instant" });
+      setCompactHeader((mainRef.current?.scrollTop ?? 0) > 48);
       if (returning) {
-        mainRef.current?.scrollTo({ top: returning.scroll, behavior: "instant" });
         if (returning.trigger?.isConnected) returning.trigger.focus({ preventScroll: true });
       } else if (fromHistory) {
         document.querySelector<HTMLElement>('[data-destination="' + target + '"]')?.focus({ preventScroll: true });
@@ -343,17 +349,21 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
 
   const sheet = getSheet();
 
-  return <AppBack.Provider value={registerBack}><div className="app-frame">
+  return <AppBack.Provider value={registerBack}><div className="app-frame" data-compact-header={compactHeader || undefined}>
     <a className="skip-main" href="#main" onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>Ir para o conteúdo</a>
     <AppNavigation tab={tab} tracking={!!preferences.tracking?.config.enabled} online={pwa.online} update={pwa.updateAvailable}
       onSettings={() => setOverlay({ kind: "settings" })} onSelect={target => {
         if (target === "tracking" && tab !== target) setTrackingTarget("journey");
         navigate(target);
       }} />
-    <main className="app-main" id="main" ref={mainRef} tabIndex={-1}>
+    <main className="app-main" id="main" ref={mainRef} tabIndex={-1} onScroll={event => {
+      const top = event.currentTarget.scrollTop;
+      if (top > 48 && !compactHeader) setCompactHeader(true);
+      else if (top < 12 && compactHeader) setCompactHeader(false);
+    }}>
       <div className="app-content" data-screen={tab}>
       {storageError && !overlay && <p role="alert" className="storage-alert">{storageError}</p>}
-      {(tab === "today" || trackingOrigin?.tab === "today") && <div hidden={tab !== "today"}><TodayView active={tab === "today"} today={today} date={selectedWeek} onSelect={date => setWeekDate(date === today ? undefined : date)}
+      <div hidden={tab !== "today"}><TodayView active={tab === "today"} today={today} date={selectedWeek} onSelect={date => setWeekDate(date === today ? undefined : date)}
         preferences={preferences} style={cardStyle} onDetails={openDetails} onItem={openRoutineItem}
         onCreate={date => setOverlay({ kind: "routine-create", date })} onTracking={openTracking}
         onDates={() => navigate("dates")} onImportant={item => setOverlay({ kind: "important", ...item })}
@@ -377,8 +387,8 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
           {!pwa.updateAvailable && !pwa.applyingUpdate && pwa.updateError && <p role="alert" className="form-error">{pwa.updateError}</p>}
           {!pwa.showUpdateCard && pwa.showInstallInvite && <InstallInvite onOpen={() => setOverlay({ kind: "install" })}
             onDismiss={pwa.dismissInstallInvite} />}
-        </>} /></div>}
-      {(tab === "calendar" || trackingOrigin?.tab === "calendar") && <div hidden={tab !== "calendar"}><CalendarScreen active={tab === "calendar"} key={[calendarRevision, preferences.calendar?.defaultView ?? "month", preferences.calendar?.rememberView ?? false, preferences.calendar?.rememberFilters ?? true].join("-")} today={today} preferences={preferences} pending={blocked} saving={saving}
+        </>} /></div>
+      {visited.calendar && <div hidden={tab !== "calendar"}><CalendarScreen active={tab === "calendar"} key={[calendarRevision, preferences.calendar?.defaultView ?? "month", preferences.calendar?.rememberView ?? false, preferences.calendar?.rememberFilters ?? true].join("-")} today={today} preferences={preferences} pending={blocked} saving={saving}
         selected={calendarDate ?? today} onSelect={date => setCalendarDate(date === today ? undefined : date)} error={storageError}
         onWrite={update => persist(update, false)} onSettings={patch => void saveCalendar(patch)}
         onTracking={openTracking}
@@ -386,8 +396,8 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
         onAdjust={date => setOverlay({ kind: "override", date })} onLegacyEdit={editCalendarItem} /></div>}
       {tab==="tracking"&&preferences.tracking?.config.enabled&&<TimeScreen returnTo={trackingOrigin?.tab === "calendar" ? "Calendário" : trackingOrigin?.tab === "today" ? "Hoje" : undefined}
         onReturn={trackingOrigin ? () => navigate(trackingOrigin.tab) : undefined} initialTarget={trackingTarget} scanGuard={scanGuard} today={today} date={trackingDate??today} onDate={setTrackingDate} p={preferences} write={writeTracker} pending={blocked} error={storageError}/>}
-      {tab === "dates" && <DatesView today={today} important={important} preferences={preferences}
-        onDate={(item) => setOverlay({ kind: "important", ...item })} onBirthday={(birthday) => setOverlay({ kind: "birthday", birthday })} />}
+      {visited.dates && <div hidden={tab !== "dates"}><DatesView active={tab === "dates"} today={today} important={important} preferences={preferences}
+        onDate={(item) => setOverlay({ kind: "important", ...item })} onBirthday={(birthday) => setOverlay({ kind: "birthday", birthday })} /></div>}
       </div>
     </main>
     {overlay?.kind === "settings" ? <Settings appearance={appearance} preferences={preferences}

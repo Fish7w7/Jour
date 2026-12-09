@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Worker } from "tesseract.js";
 import { brDate } from "../lib/dates";
-import { imageDefaults, openOCR } from "../lib/slip-image";
+import { openOCR, type SlipOptions } from "../lib/slip-image";
 import { readThermal, uniqueValue, fieldTitles, type Field, type ProofReading } from "../lib/slip-ocr";
 import { DisclosureTitle } from "./disclosure-title";
 
@@ -32,7 +32,7 @@ export function useProofReader() {
       release();
     };
   }, []);
-  async function run(file: Blob, opts: typeof imageDefaults) {
+  async function run(file: Blob, opts: SlipOptions, automatic = true) {
     if (active.current || !mounted.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -58,7 +58,7 @@ export function useProofReader() {
         await opening.current;
       }
       check();
-      return readThermal(engine.current!, file, opts, check, (s) => {
+      return readThermal(engine.current!, file, opts, automatic, check, (s) => {
         check();
         setStage(s);
         setPercent(0);
@@ -114,19 +114,19 @@ export function ReadingFields({
   values,
   onChange,
   previous,
+  typeField,
 }: {
   reading?: ProofReading;
   values: Values;
   onChange: (key: Field, value: string) => void;
   previous?: Values;
+  typeField?: ReactNode;
 }) {
   const display = (key: Field, value: string) => (key === "date" && value ? brDate(value) : value);
   function field(key: Field) {
-    const title = fieldTitles[key],
-      records = reading?.values[key] ?? [];
+    const records = reading?.values[key] ?? [];
     const choices = [...new Set(records.map((r) => r.value))];
-    const original = reading?.crops[key],
-      value = values[key],
+    const value = values[key],
       identified = reading ? uniqueValue(reading, key) : "";
     const state =
       choices.length > 1 && (!value || choices.includes(value))
@@ -142,11 +142,17 @@ export function ReadingFields({
       key === "date" ? "Data confirmada" : key === "time" ? "Horário confirmado" : "NSR (opcional)";
     return (
       <section className="ocr-field" key={key}>
-        <header>
-          <strong>{title}</strong>
-          {reading && <small>{state}</small>}
-        </header>
-        {original && <Evidence image={original.original} label={title + " no original"} />}
+        <label>
+          {label}
+          <input
+            type={key === "date" ? "date" : key === "time" ? "time" : "text"}
+            inputMode={key === "nsr" ? "numeric" : undefined}
+            maxLength={key === "nsr" ? 20 : undefined}
+            value={value}
+            onChange={(e) => onChange(key, e.target.value)}
+          />
+        </label>
+        {reading && state !== "Reconhecido" && <small className="ocr-field-status">{state}</small>}
         {previous && <p>Salvo · {display(key, previous[key]) || "Não informado"}</p>}
         {choices.length > 1 ? (
           <div className="ocr-conflict">
@@ -167,18 +173,8 @@ export function ReadingFields({
             ))}
           </div>
         ) : (
-          reading && <p>Leitura · {display(key, identified) || "Não identificado"}</p>
+          reading && identified && identified !== value && <p>Leitura · {display(key, identified)}</p>
         )}
-        <label>
-          {label}
-          <input
-            type={key === "date" ? "date" : key === "time" ? "time" : "text"}
-            inputMode={key === "nsr" ? "numeric" : undefined}
-            maxLength={key === "nsr" ? 20 : undefined}
-            value={value}
-            onChange={(e) => onChange(key, e.target.value)}
-          />
-        </label>
       </section>
     );
   }
@@ -189,26 +185,22 @@ export function ReadingFields({
           Mais de um comprovante na imagem. Recorte apenas um documento e repita a leitura.
         </p>
       )}
-      {reading?.quality.map((q) => (
-        <p className="time-notice" key={q}>
-          {q}
-        </p>
-      ))}
       <div className="ocr-priority">
         {field("date")}
         {field("time")}
-      </div>
-      <details>
-        <DisclosureTitle>
-          <span>Identificação do comprovante</span>
-          {reading && !reading.values.nsr.length && <small>NSR não identificado</small>}
-        </DisclosureTitle>
+        {typeField && <div className="ocr-field">{typeField}</div>}
         {field("nsr")}
-      </details>
+      </div>
+      {reading?.inconsistent && !reading.multiple && <p className="ocr-field-status">Leitura incerta. Confira os campos sinalizados com a foto.</p>}
       {reading && (
         <details>
-          <DisclosureTitle>Detalhes da leitura</DisclosureTitle>
-          <p>Confiança geral da leitura inicial · {Math.round(reading.confidence)}%</p>
+          <DisclosureTitle>Trechos e detalhes da leitura</DisclosureTitle>
+          {reading.organization && <p>Empresa ou local sugerido · {reading.organization}</p>}
+          {reading.side && <p>Tipo identificado no texto · {reading.side === "entry" ? "Entrada" : "Saída"}</p>}
+          {reading.quality.map(q => <p key={q}>{q}</p>)}
+          <p>Confiança geral da leitura · {Math.round(reading.confidence)}%</p>
+          {(["date", "time", "nsr"] as const).map(k => reading.crops[k] &&
+            <Evidence key={k} image={reading.crops[k]!.original} label={fieldTitles[k] + " no original"} />)}
           {(["date", "time", "nsr"] as const).map(
             (k) =>
               reading.crops[k]?.processed && (

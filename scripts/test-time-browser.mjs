@@ -160,7 +160,7 @@ try {
     });
   }
   await page.locator("input[type=file][multiple]").setInputFiles(files);
-  await page.getByAltText("Prévia do recorte").waitFor();
+  await page.getByAltText("Foto original").waitFor();
   await shot("09-lote");
   await click("Reconhecer texto");
   await page.getByText(/Leitura concluída|Leitura parcial|OCR indisponível/).waitFor({ timeout: 40000 });

@@ -37,7 +37,7 @@ export function shortDuration(value: number) {
   return value < 60 ? value + " min" : duration(value);
 }
 
-export type TrackingTarget = "journey" | "quick" | "scan" | "manual-entry" | "manual-exit";
+export type TrackingTarget = "journey" | "quick" | "scan" | "manual-entry" | "manual-exit" | "proofs";
 
 export function todayTracking(p: Preferences, date: string, today: string, now: string) {
   const t = p.tracking, config = t?.config;

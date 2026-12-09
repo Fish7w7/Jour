@@ -196,8 +196,9 @@
 .cal-agenda section + section { margin-top: var(--content-gap); border-top: 0; }
 .cal-summary { padding: var(--content-gap); min-width: 0; overflow-wrap: anywhere; }
 .cal-summary h2 { font-size: var(--text-section); font-weight: 730; margin-block-end: var(--space-1); }
+.cal-summary header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); }
 .cal-summary .cal-summary-primary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2); }
-.cal-summary .cal-summary-primary > div { display: flex; flex-direction: column-reverse; gap: 0; min-width: 0; }
+.cal-summary .cal-summary-primary > div { display: flex; align-items: baseline; justify-content: flex-start; flex-direction: row-reverse; flex-wrap: wrap; gap: 0 var(--space-2); min-width: 0; }
 .cal-summary .cal-summary-primary dd { font-size: var(--text-section); }
 .cal-summary details { margin-top: var(--space-2); }
 .calendar-personal-form > .primary-button { justify-self: start; }

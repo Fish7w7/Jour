@@ -10,12 +10,11 @@ import {
 import {
   canvasBlob,
   excerpt,
-  filterSlip,
-  imageDefaults,
-  renderSlip,
+  slipPreview,
   stretchRegion,
-  type Region,
+  type SlipOptions,
 } from "./slip-image";
+import type { Region } from "./slip-crop";
 
 export type Field = "date" | "time" | "nsr";
 export const fieldTitles = { date: "Data", time: "Horário", nsr: "NSR" };
@@ -27,6 +26,10 @@ export type ProofReading = {
   quality: string[];
   multiple: boolean;
   confidence: number;
+  inconsistent: boolean;
+  organization?: string;
+  side?: "entry" | "exit";
+  adjustment: { preview: Blob; options: SlipOptions; crop?: "papel" | "texto"; rectified: boolean; automatic: boolean };
 };
 export function uniqueValue(reading: ProofReading, key: Field) {
   const distinct = [...new Set(reading.values[key].map((r) => r.value))];
@@ -45,51 +48,62 @@ function bounds(words: (Word | Line)[]): Region | undefined {
 export async function readThermal(
   worker: Worker,
   file: Blob,
-  opts: typeof imageDefaults,
+  opts: SlipOptions,
+  automatic: boolean,
   check: () => void,
   stage: (s: string) => void,
 ) {
   const { PSM } = await import("tesseract.js");
-  const defaults = { tessedit_pageseg_mode: PSM.SINGLE_BLOCK, tessedit_char_whitelist: "" };
+  const { selectSlipImage, pageLines, recognitionDefaults } = await import("./slip-pipeline");
   check();
-  stage("Preparando a fotografia");
-  const raw = await renderSlip(file, opts, 3000);
-  check();
-  const prepared = filterSlip(raw, opts);
+  const selected = await selectSlipImage(worker, file, opts, automatic, check, stage);
+  const { data, assessment, raw, prepared } = selected;
   try {
-    await worker.setParameters(defaults);
-    check();
-    stage("Lendo o comprovante");
-    const { data } = await worker.recognize(prepared, {}, { blocks: true });
-    check();
     const reading: ProofReading = {
       values: { date: [], time: [], nsr: [] },
       crops: {},
       quality: [],
       uncertain: {},
-      multiple: multipleSlips(data.text),
-      confidence: data.confidence,
+      multiple: assessment.multiple,
+      confidence: assessment.confidence,
+      inconsistent: !assessment.complete,
+      organization: assessment.multiple ? undefined : assessment.clues.organization,
+      side: assessment.complete && !assessment.multiple ? assessment.clues.side : undefined,
+      adjustment: {
+        preview: await slipPreview(prepared), options: selected.options, crop: selected.crop,
+        rectified: selected.rectified, automatic,
+      },
     };
+    check();
     if (reading.multiple) return reading;
     const add = (key: Field, values: string[], source: string) => {
       for (const value of values)
         if (value && !reading.values[key].some((r) => r.value === value && r.source === source))
           reading.values[key].push({ value, source });
     };
-    const all = slipCandidates(data.text);
+    const all = assessment.values;
     const keys = ["date", "time", "nsr"] as const;
     for (const key of keys) add(key, all[key], "Leitura geral");
-    const lines = data.blocks?.flatMap((b) => b.paragraphs.flatMap((p) => p.lines)) ?? [];
+    for (const alternative of selected.alternatives) {
+      const agrees = (key: Field) => all[key].some(value => alternative.values[key].includes(value));
+      if (agrees("time")) add("date", alternative.values.date, "Leitura alternativa");
+      if (agrees("date")) add("time", alternative.values.time, "Leitura alternativa");
+      if (agrees("date") && agrees("time")) add("nsr", alternative.values.nsr, "Leitura alternativa");
+    }
+    const lines = pageLines(data);
     const stamp =
       lines.find((l) => /\bP[I1]S\b/i.test(l.text) && parseSlip(l.text).date) ??
       lines.find((l) => parseSlip(l.text).date);
     const serial = lines.find((l) => serialLabel.test(l.text));
     const words = stamp?.words ?? [];
+    const clockLine = (stamp && slipCandidates(stamp.text).time.length ? stamp : undefined) ??
+      lines.find(l => slipCandidates(l.text).time.length);
+    const clockWords = clockLine?.words ?? [];
     const dateAt = words.findIndex((w) => !!parseSlip(w.text).date);
-    const timeAt = words.findIndex(
-      (w, i) => i > dateAt && (dateAt >= 0 || /:/.test(w.text)) && !!clockCandidate(w.text),
+    const timeAt = clockWords.findIndex(
+      (w, i) => (clockLine === stamp ? i > dateAt : /:/.test(w.text)) && !!clockCandidate(w.text),
     );
-    const stampTime = words[timeAt];
+    const stampTime = clockWords[timeAt];
     const serialAt = serial?.words.findIndex((w) => serialLabel.test(w.text)) ?? -1;
     const serialWords: Word[] = [];
     if (serial && serialAt >= 0 && !/\d/.test(serial.words[serialAt].text.replace(serialLabel, ""))) {
@@ -105,7 +119,7 @@ export async function readThermal(
     }
     const timeWords =
       all.time.length > 1
-        ? words.filter((w) => all.time.includes(clockCandidate(w.text)))
+        ? clockWords.filter((w) => all.time.includes(clockCandidate(w.text)))
         : stampTime
           ? [stampTime]
           : [];
@@ -121,7 +135,7 @@ export async function readThermal(
     let retries = 0;
     for (const key of keys) {
       check();
-      const box = targets[key] ?? (key === "nsr" ? serial?.bbox : stamp?.bbox);
+      const box = targets[key] ?? (key === "nsr" ? serial?.bbox : key === "time" ? clockLine?.bbox : stamp?.bbox);
       if (!box) continue;
       const original = excerpt(raw, box),
         crop = excerpt(raw, box);
@@ -181,7 +195,7 @@ export async function readThermal(
     if (retries < 2 && (!stamp || !serial) && keys.some((k) => !reading.values[k].length)) {
       stage("Conferindo o enquadramento");
       check();
-      await worker.setParameters({ ...defaults, tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      await worker.setParameters({ ...recognitionDefaults, tessedit_pageseg_mode: PSM.SPARSE_TEXT });
       check();
       const sparse = (await worker.recognize(prepared)).data.text;
       check();
@@ -189,15 +203,19 @@ export async function readThermal(
         reading.multiple = true;
         reading.values = { date: [], time: [], nsr: [] };
         reading.crops = {};
+        reading.organization = reading.side = undefined;
       } else {
         const alternative = slipCandidates(sparse);
         for (const key of keys) add(key, alternative[key], "Leitura por regiões");
       }
     }
+    reading.inconsistent ||= !uniqueValue(reading, "date") || !uniqueValue(reading, "time") ||
+      reading.values.nsr.length > 0 && !uniqueValue(reading, "nsr") ||
+      !!reading.uncertain.date || !!reading.uncertain.time;
     return reading;
   } finally {
     raw.width = prepared.width = 0;
     check();
-    await worker.setParameters(defaults);
+    await worker.setParameters(recognitionDefaults);
   }
 }

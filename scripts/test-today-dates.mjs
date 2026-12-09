@@ -153,7 +153,7 @@ try {
   await select("2026-12-05"); await hero.getByText("Folga",{exact:true}).waitFor();
   await page.locator(".routine-program").getByText("Dia inteiro",{exact:true}).waitFor();
   await shot("hoje-livre");
-  await tap("Próxima semana"); await page.getByText("Consultando",{exact:true}).waitFor();
+  await tap("Próxima semana"); await button("Voltar para hoje").waitFor();
   await tap("Voltar para hoje"); await hero.getByText("Atividade prática 21").waitFor();
   assert.equal(await page.locator('.week-day[aria-current="date"]').getAttribute("aria-pressed"),"true");
 

@@ -96,8 +96,8 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
   const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number; opener?: HTMLElement }[]>(() => initialTarget === "scan" ? [{ area: "Jornada", date, scroll: 0 }] : []);
   const returnFocus = useRef<HTMLElement | undefined>(undefined);
   const targetScroll = useRef<number | undefined>(undefined);
-  const [libraryDate, setLibraryDate] = useState("");
-  const [area, setArea] = useState<Area>(initialTarget === "scan" ? "Digitalização" : "Jornada"),
+  const [libraryDate, setLibraryDate] = useState(initialTarget === "proofs" ? date : "");
+  const [area, setArea] = useState<Area>(initialTarget === "scan" ? "Digitalização" : initialTarget === "proofs" ? "Comprovantes" : "Jornada"),
     [panel, setPanel] = useState<"manual" | "occurrence" | undefined>(initialTarget === "manual-entry" || initialTarget === "manual-exit" ? "manual" : undefined);
   const panelDraft = useRef(false);
   useEffect(() => { panelDraft.current = false; }, [panel]);

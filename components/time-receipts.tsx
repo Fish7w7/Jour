@@ -4,50 +4,21 @@ import { Button, Feedback, Segmented } from "./ui";
 import { SettingsConflict } from "../lib/settings-persistence";
 import { DisclosureTitle } from "./disclosure-title";
 import { JourneyHistory } from "./journey-history";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { Sheet } from "./sheets";
 import { ReadingFields, useProofReader } from "./proof-reading";
 import { uniqueValue } from "../lib/slip-ocr";
 import { brDate, capitalize, isCivilDate, longDate, monday, monthLabel, saoPauloToday } from "../lib/dates";
 import { editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
-import { imageDefaults, processedImage } from "../lib/slip-image";
+import { Photo, SlipAdjustment } from "./slip-adjustment";
+import { imageDefaults, processedImage, type SlipOptions } from "../lib/slip-image";
 import { readPhoto } from "../lib/storage";
 import { archive, download, photoName } from "../lib/time-files";
 import { discrepancy, changeDay, journey, practical, punctual, record, minutes } from "../lib/time-tracking";
 import { emptyTracker, sides, type Side, type WriteTracker, type Receipt } from "../lib/time-model";
 import type { Preferences } from "../lib/schedule";
 
-function Photo({ blob, alt, zoom = false, onError }: { blob?: Blob; alt: string; zoom?: boolean; onError?: () => void }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    if (!blob) {
-      setUrl("");
-      return;
-    }
-    const u = URL.createObjectURL(blob);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [blob]);
-  if (!url) return null;
-  const image = <img className="slip-photo" src={url} alt={alt} onError={onError} />;
-  return zoom ? (
-    <a
-      className="original-photo"
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label="Ampliar fotografia em nova aba"
-    >
-      {image}
-      <span>
-        <Icon name="plus" size={16} />
-      </span>
-    </a>
-  ) : (
-    image
-  );
-}
 function StoredPhoto({ r, write, onAvailable }: {
   r: Receipt; write?: WriteTracker; onAvailable?: (available: boolean) => void;
 }) {
@@ -86,10 +57,10 @@ function StoredPhoto({ r, write, onAvailable }: {
   return <>
     <div className="proof-storage-state"><Icon name="archive" size={18} />
       <strong>{loading ? "Carregando fotografia…" : photoLabel(r, !!blob)}</strong>{blob && <small>{formatBytes(blob.size)}</small>}</div>
-    {blob && <Photo blob={blob} zoom alt={photoLabel(r, true)} onError={() => {
+    {blob && <div className="stored-slip-preview"><Photo blob={blob} zoom alt={photoLabel(r, true)} onError={() => {
       setBlob(undefined); setConfirming(false); onAvailable?.(false);
       setError("Não foi possível abrir esta fotografia. Você pode anexar uma cópia legível.");
-    }} />}
+    }} /></div>}
     {r.initiallyDataOnly && <small>Na digitalização inicial, foram salvos apenas os dados.</small>}
     {r.attachedImage && blob && <small>{r.attachedImage.hash === r.hash ? "A imagem anexada corresponde à digitalização original." : "A imagem anexada difere da digitalização original."}</small>}
     {confirming && <section className="storage-confirm"><h4 tabIndex={-1} ref={confirmationHeading}>Remover somente a fotografia?</h4>
@@ -148,14 +119,9 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
   const [batchChoice, setBatchChoice] = useState("");
   const [individualChoice, setIndividualChoice] = useState("");
   const choice = individualChoice || batchChoice || (policy === "ask" ? "" : policy);
-  const initialOptions = useEffectEvent(() => ({
-    ...imageDefaults,
-    gray: p.tracking?.config.grayscale ?? true,
-  }));
-  const [opts, setOpts] = useState({ ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
-  const [preview, setPreview] = useState<Blob>(),
-    [original, setOriginal] = useState(false),
-    [hash, setHash] = useState("");
+  const gray = p.tracking?.config.grayscale ?? true;
+  const [manualOptions, setManualOptions] = useState<SlipOptions>();
+  const [hash, setHash] = useState("");
   const [date, setDate] = useState(""),
     [time, setTime] = useState(""),
     [nsr, setNsr] = useState(""),
@@ -174,11 +140,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     saveLock = useRef(false);
   const [review, setReview] = useState(false),
     [batch, setBatch] = useState<Record<number, BatchItem>>({});
-  const [draftCrop, setDraftCrop] = useState<{ left: number; right: number; top: number; bottom: number }>();
-  const boxShown = draftCrop ?? opts;
-  const previewJobs = useRef(Promise.resolve());
-  const counts = Object.values(batch),
-    cropStart = useRef<{ x: number; y: number } | null>(null);
+  const counts = Object.values(batch);
   useEffect(() => {
     if (!file) return;
     const guard = () =>
@@ -198,32 +160,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     };
   }, [file, scanGuard]);
   useEffect(() => {
-    let live = true;
-    setPreview(undefined);
-    const timer = window.setTimeout(() => {
-      if (!file || !live) return;
-      previewJobs.current = previewJobs.current.then(async () => {
-        if (!live) return;
-        try {
-          const blob = await processedImage(file, opts);
-          if (live) setPreview(blob);
-        } catch {
-          if (live) {
-            setMsg("Não foi possível preparar a imagem. Confira as margens ou preencha manualmente.");
-            setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
-          }
-        }
-      });
-    }, 80);
-    return () => {
-      window.clearTimeout(timer);
-      live = false;
-    };
-  }, [file, opts, index]);
-  useEffect(() => {
     setIndividualChoice("");
     setReview(false);
-    setOriginal(false);
     setDate(hint?.date ?? "");
     setTime("");
     setSide(hint?.side ?? "");
@@ -234,7 +172,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     setDecision("archive");
     setPersonalTime("");
     setHash("");
-    setOpts(initialOptions());
+    setManualOptions(undefined);
     let live = true;
     if (file)
       void fingerprint(file)
@@ -276,12 +214,14 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     j = journey(date, p);
   const matches = duplicates(Object.values(t.receipts), hash, date, time, nsr),
     existing = side ? j[side] : undefined;
-  async function recognize() {
-    if (!file || !preview || busy) return;
+  async function recognize(forceAuto = false) {
+    if (!file || busy || saving) return;
     setMsg("");
     try {
-      const result = await reader.run(file, opts);
+      const manual = forceAuto ? undefined : manualOptions;
+      const result = await reader.run(file, manual ?? { ...imageDefaults, gray }, !manual);
       if (!result) return;
+      if (!manual) setManualOptions(undefined);
       const fields = {
         date: uniqueValue(result, "date"),
         time: uniqueValue(result, "time"),
@@ -301,7 +241,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       setDate(fields.date);
       setTime(fields.time);
       setNsr(fields.nsr);
-      const suggested = fields.date ? suggestSide(fields.time, journey(fields.date, p)) : "";
+      const suggested = fields.date && fields.time ? result.side ?? suggestSide(fields.time, journey(fields.date, p)) : "";
       setSide(suggested || (hint?.date === fields.date ? hint.side : ""));
       setDecision(
         fields.date && practical(fields.date, p.overrides) && suggested && !journey(fields.date, p)[suggested]
@@ -313,15 +253,9 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
           ? "Recorte um único documento para continuar."
           : fields.date && fields.time
             ? "Leitura concluída. Confira a foto e confirme os campos."
-            : "Leitura parcial. Ajuste o recorte ou preencha os campos legíveis.",
+            : "Leitura parcial. Ajuste a imagem ou complete os campos.",
       );
     } catch {
-      reader.clear();
-      setDate("");
-      setTime("");
-      setNsr("");
-      setSide("");
-      setDecision("archive");
       setReview(true);
       setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
       setMsg("OCR indisponível. Tente novamente ou revise os campos manualmente.");
@@ -660,8 +594,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
   return (
     <section className="time-card form-stack scanner-surface">
       <ol className="scan-steps" aria-label="Etapas da digitalização">
-        {["Captura", "Ajuste", "Leitura", "Revisão"].map((name, i) => (
-          <li key={name} aria-current={i === (!file ? 0 : busy ? 2 : review ? 3 : 1) ? "step" : undefined}>
+        {["Captura", "Leitura", "Revisão"].map((name, i) => (
+          <li key={name} aria-current={i === (!file ? 0 : review && !busy ? 2 : 1) ? "step" : undefined}>
             {name}
           </li>
         ))}
@@ -712,165 +646,43 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       )}
       {file && (
         <>
-          <strong>
-            Imagem {index + 1} de {queue.length}
-          </strong>
+          {queue.length > 1 && <strong>Imagem {index + 1} de {queue.length}</strong>}
           {queue.length > 1 && <progress aria-label="Progresso do lote" value={index} max={queue.length} />}
-          <Photo
-            zoom={original}
-            blob={original ? file : preview}
-            alt={original ? "Foto original" : "Prévia do recorte"}
+          <SlipAdjustment
+            key={index}
+            file={file}
+            gray={gray}
+            adjustment={reading?.adjustment}
+            manual={manualOptions}
+            onManual={setManualOptions}
+            onAutomatic={() => void recognize(true)}
+            disabled={busy || saving}
+            actions={<>
+              {busy ? (
+                <button className="secondary-button" onClick={cancel}>Cancelar OCR · {stage} · {percent}%</button>
+              ) : (
+                <button className={review ? "secondary-button" : "primary-button"} disabled={saving} onClick={() => void recognize()}>
+                  Reconhecer texto
+                </button>
+              )}
+              {!review && !busy && <button className="text-button" onClick={() => setReview(true)}>Preencher manualmente</button>}
+            </>}
           />
-          <button className="text-button" onClick={() => setOriginal(!original)}>
-            {original ? "Ver imagem preparada" : "Ver original"}
-          </button>
-          <details>
-            <DisclosureTitle>Recorte, orientação e contraste</DisclosureTitle>
-            <p>
-              Toque em Ver original para ampliar. Arraste sobre o original para selecionar a área do
-              comprovante.
-            </p>
-            <div
-              className="crop-original"
-              onPointerDown={(e) => {
-                if (busy || saving) return;
-                const box = e.currentTarget.getBoundingClientRect();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                cropStart.current = {
-                  x: ((e.clientX - box.left) / box.width) * 100,
-                  y: ((e.clientY - box.top) / box.height) * 100,
-                };
-              }}
-              onPointerCancel={() => {
-                cropStart.current = null;
-                setDraftCrop(undefined);
-              }}
-              onPointerMove={(e) => {
-                const a = cropStart.current;
-                if (!a) return;
-                const b = e.currentTarget.getBoundingClientRect(),
-                  x = Math.max(0, Math.min(100, ((e.clientX - b.left) * 100) / b.width)),
-                  y = Math.max(0, Math.min(100, ((e.clientY - b.top) * 100) / b.height));
-                setDraftCrop({
-                  left: Math.min(a.x, x),
-                  right: Math.max(a.x, x),
-                  top: Math.min(a.y, y),
-                  bottom: Math.max(a.y, y),
-                });
-              }}
-              onPointerUp={(e) => {
-                setDraftCrop(undefined);
-                const a = cropStart.current;
-                if (!a) return;
-                cropStart.current = null;
-                const b = e.currentTarget.getBoundingClientRect(),
-                  x = Math.max(0, Math.min(100, ((e.clientX - b.left) * 100) / b.width)),
-                  y = Math.max(0, Math.min(100, ((e.clientY - b.top) * 100) / b.height));
-                if (Math.abs(x - a.x) > 3 && Math.abs(y - a.y) > 3)
-                  setOpts({
-                    ...opts,
-                    left: Math.round(Math.min(x, a.x)),
-                    right: Math.round(Math.max(x, a.x)),
-                    top: Math.round(Math.min(y, a.y)),
-                    bottom: Math.round(Math.max(y, a.y)),
-                  });
-              }}
-            >
-              <Photo blob={file} alt="Original para recorte" />
-              <i
-                style={{
-                  left: boxShown.left + "%",
-                  top: boxShown.top + "%",
-                  width: boxShown.right - boxShown.left + "%",
-                  height: boxShown.bottom - boxShown.top + "%",
-                }}
-              />
-            </div>
-            <fieldset disabled={busy || saving} className="form-stack">
-              <button
-                className="text-button"
-                onClick={() =>
-                  setOpts((initial) => ({
-                    ...initial,
-                    left: 0,
-                    right: 100,
-                    top: 0,
-                    bottom: 100,
-                    rotation: 0,
-                    tilt: 0,
-                  }))
-                }
-              >
-                Restaurar enquadramento
-              </button>
-              <button
-                className="secondary-button"
-                onClick={() => setOpts({ ...opts, rotation: (opts.rotation + 90) % 360 })}
-              >
-                Girar 90°
-              </button>
-              {(
-                [
-                  ["left", "Margem esquerda", 0, 95],
-                  ["right", "Margem direita", 5, 100],
-                  ["top", "Margem superior", 0, 95],
-                  ["bottom", "Margem inferior", 5, 100],
-                  ["tilt", "Ajuste de inclinação", -12, 12],
-                  ["brightness", "Brilho", 50, 180],
-                  ["contrast", "Contraste", 60, 220],
-                ] as const
-              ).map(([key, label, min, max]) => (
-                <label key={key}>
-                  {label} · {opts[key]}
-                  {key === "tilt" ? "°" : "%"}
-                  <input
-                    type="range"
-                    min={min}
-                    max={max}
-                    value={opts[key]}
-                    onChange={(e) => setOpts({ ...opts, [key]: +e.target.value })}
-                  />
-                </label>
-              ))}
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={opts.gray}
-                  onChange={(e) => setOpts({ ...opts, gray: e.target.checked })}
-                />
-                Escala de cinza
-              </label>
-            </fieldset>
-          </details>
-          {busy ? (
-            <button className="secondary-button" onClick={cancel}>
-              Cancelar OCR · {stage} · {percent}%
-            </button>
-          ) : (
-            <button className="secondary-button" disabled={!preview || saving} onClick={recognize}>
-              Reconhecer texto
-            </button>
-          )}
-          {!review && !busy && (
-            <button className="text-button" onClick={() => setReview(true)}>
-              Preencher manualmente
-            </button>
-          )}
           <fieldset hidden={!review || busy} className="form-stack scan-review" disabled={busy || saving}>
             <legend>Revisão do comprovante</legend>
             <ReadingFields
               reading={reading}
               values={{ date, time, nsr }}
               onChange={(k, v) => ({ date: setDate, time: setTime, nsr: setNsr })[k](v)}
+              typeField={<label>
+                Tipo
+                <select value={side} onChange={(e) => setSide(e.target.value as Side | "")}>
+                  <option value="">Escolher</option>
+                  <option value="entry">Entrada</option>
+                  <option value="exit">Saída</option>
+                </select>
+              </label>}
             />
-            <label>
-              Tipo
-              <select value={side} onChange={(e) => setSide(e.target.value as Side | "")}>
-                <option value="">Escolher</option>
-                <option value="entry">Entrada</option>
-                <option value="exit">Saída</option>
-              </select>
-            </label>
             {date && (
               <p>
                 {active
@@ -1025,15 +837,21 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
   const [values, setValues] = useState(previous);
   const [reviewing, setReviewing] = useState(false);
   const [loading, setLoading] = useState(false);
-  async function reread() {
+  const [photo, setPhoto] = useState<Blob>();
+  const [manualOptions, setManualOptions] = useState<SlipOptions>();
+  const gray = p.tracking?.config.grayscale ?? true;
+  async function reread(forceAuto = false) {
     if (reader.busy || loading) return;
     message("");
     setLoading(true);
     try {
       const blob = await readPhoto(r.id);
       if (!blob || await fingerprint(blob) !== currentImage(r).hash) throw Error();
-      const result = await reader.run(blob, { ...imageDefaults, gray: p.tracking?.config.grayscale ?? true });
+      setPhoto(blob);
+      const manual = forceAuto ? undefined : manualOptions;
+      const result = await reader.run(blob, manual ?? { ...imageDefaults, gray }, !manual);
       if (!result) return;
+      if (!manual) setManualOptions(undefined);
       setReviewing(true);
       setValues({
         date: result.values.date.length ? uniqueValue(result, "date") : r.date,
@@ -1066,8 +884,8 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
           )
             return message("Escolha ou informe o horário impresso.");
           const side = (String(data.get("side")) || undefined) as Side | undefined;
-          if (!isCivilDate(date) || (nsr && !/^\d{1,20}$/.test(nsr)))
-            return message("Confira a data e o NSR.");
+          if (!isCivilDate(date) || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) || (nsr && !/^\d{1,20}$/.test(nsr)))
+            return message("Confira a data, o horário e o NSR.");
           if (date === r.date && time === r.time && side === r.side && nsr === r.nsr)
             return message("Os campos já estão salvos.");
           const unlink = r.linked && (date !== r.date || side !== r.side || !time);
@@ -1103,10 +921,19 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
               Cancelar OCR · {reader.stage} · {reader.percent}%
             </button>
           ) : (
-            <button type="button" className="secondary-button" onClick={reread} disabled={loading}>
+            <button type="button" className="secondary-button" onClick={() => void reread()} disabled={loading}>
               {r.attachedImage ? "Reler fotografia anexada" : "Reler fotografia original"}
             </button>
           ))}
+        {available && photo && <SlipAdjustment
+          file={photo}
+          gray={gray}
+          adjustment={reader.reading?.adjustment}
+          manual={manualOptions}
+          onManual={setManualOptions}
+          onAutomatic={() => void reread(true)}
+          disabled={reader.busy || loading}
+        />}
         {reviewing && (
           <p>
             Compare a nova leitura com os valores salvos. A fotografia e os horários pessoais serão
@@ -1118,6 +945,14 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
           reading={reader.reading}
           previous={reviewing ? previous : undefined}
           onChange={(k, v) => setValues((prev) => ({ ...prev, [k]: v }))}
+          typeField={<label>
+            Tipo de registro
+            <select name="side" defaultValue={r.side ?? ""}>
+              <option value="">Não identificado</option>
+              <option value="entry">Entrada</option>
+              <option value="exit">Saída</option>
+            </select>
+          </label>}
         />
         {reviewing && (
           <button
@@ -1126,6 +961,8 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
             onClick={() => {
               setReviewing(false);
               reader.clear();
+              setManualOptions(undefined);
+              setPhoto(undefined);
               setValues(previous);
               message("");
             }}
@@ -1133,14 +970,6 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
             Descartar nova leitura
           </button>
         )}
-        <label>
-          Tipo de registro
-          <select name="side" defaultValue={r.side ?? ""}>
-            <option value="">Não identificado</option>
-            <option value="entry">Entrada</option>
-            <option value="exit">Saída</option>
-          </select>
-        </label>
         <button disabled={reader.busy || loading || reader.reading?.multiple} className="secondary-button">
           Salvar correção
         </button>
@@ -1459,10 +1288,9 @@ export function ReceiptLibrary({
         </section>
       ))}
       {!rows.length && <p>Nenhum comprovante neste filtro.</p>}
-      {visible &&
-        current &&
+      {current &&
         [current].map((r) => (
-          <Sheet key={r.id} title="Detalhes do comprovante" onClose={() => setOpened("")}>
+          <Sheet key={r.id} active={visible} title="Detalhes do comprovante" onClose={() => setOpened("")}>
             <div className="form-stack receipt-detail">
               <header className="receipt-detail-heading">
                 <time dateTime={r.date}>{capitalize(longDate(r.date))}</time>
@@ -1475,6 +1303,7 @@ export function ReceiptLibrary({
                 {r.side && r.time && <div><dt>Classificação</dt><dd>{punctual(r.side, { time: r.time, source: "Comprovante" }, journey(r.date, p))}</dd></div>}
               </dl>
               <StoredPhoto key={r.id} r={r} write={write} onAvailable={setAvailable} />
+              <ReceiptEditor key={JSON.stringify(r)} r={r} p={p} write={write} available={available} />
               <Button variant="text" onClick={() => onDay(r.date)}>Abrir jornada</Button>
               <details open={!r.linked || undefined}>
                 <DisclosureTitle>Associação e divergências</DisclosureTitle>
@@ -1575,7 +1404,6 @@ export function ReceiptLibrary({
                 <DisclosureTitle>Histórico da jornada</DisclosureTitle>
                 <JourneyHistory history={journey(r.date, p).history} />
               </details>
-              <ReceiptEditor key={JSON.stringify(r)} r={r} p={p} write={write} available={available} />
               <details>
                 <DisclosureTitle>Conferência</DisclosureTitle>
                 <button

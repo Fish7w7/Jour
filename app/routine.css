@@ -5,12 +5,8 @@
   font-weight: 780; letter-spacing: -.05em;
 }
 .routine-heading time { color: var(--muted); font-size: var(--text-support); }
-.routine-selected {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  gap: 0 var(--space-3); padding-inline: var(--space-3); border-inline-start: 3px solid var(--accent);
-  background: var(--accent-bg);
-}
-.routine-selected strong { display: block; font-size: var(--text-caption); color: var(--accent); }
+.routine-heading[data-consulting] { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.routine-heading[data-consulting] h1 time { color: inherit; font-size: var(--text-title); }
 .routine-layout {
   display: grid; grid-template-columns: minmax(0, 1fr); align-items: start;
   gap: var(--content-gap); grid-template-areas: "week" "hero" "punch" "next" "program" "milestones" "notices";
@@ -75,6 +71,9 @@
 .routine-punch { grid-area: punch; min-width: 0; padding: var(--content-gap); border-radius: var(--radius-card); background: var(--surface);
   border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); display: grid; gap: var(--space-2); }
 .routine-punch[data-warning] { border-inline-start-color: var(--warning); }
+.routine-punch[data-state="complete"]:not([data-warning]) { border-inline-start-color: var(--success); }
+.routine-punch[data-state="running"] .routine-punch-facts > div:first-child dd { color: var(--accent); }
+.routine-punch[data-state="planned"] .routine-punch-facts dd { color: var(--muted); }
 .routine-punch-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .routine-punch-header > div { flex: 1 1 auto; }
 .routine-punch-header h2 { font-size: var(--text-label); font-weight: 740; }
@@ -96,6 +95,9 @@
 .contract-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: var(--space-2); }
 .contract-heading > span { color: var(--accent); background: var(--accent-bg); border-radius: var(--radius-control); padding: .12rem .48rem; font-size: var(--text-caption); font-weight: 680; }
 .contract-count strong { font-variant-numeric: tabular-nums; }
+.contract-overview .contract-count strong { font-size: var(--text-title); }
+.contract-overview .contract-dates { justify-content: flex-start; gap: var(--space-2) var(--space-4); }
+.contract-overview .contract-dates div:last-child { margin-inline-start: 0; text-align: start; }
 .dates-section-heading { min-height: var(--touch-target); flex-wrap: wrap; }
 .dates-section-heading h2 { display: flex; align-items: center; gap: var(--space-2); }
 .date-favorites h2 svg { color: var(--amber); }

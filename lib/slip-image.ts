@@ -1,3 +1,5 @@
+import type { Quad, Region } from "./slip-crop.ts";
+
 export const ocrRoot = "/ocr-v1";
 export const ocrFiles = ["worker.min.js", "core.wasm.js", "eng.traineddata.gz"];
 export async function prepareOCR() {
@@ -34,17 +36,24 @@ export const imageDefaults = {
   right: 100,
   bottom: 100,
 };
+export type SlipOptions = typeof imageDefaults;
 export async function renderSlip(file: Blob, opts: typeof imageDefaults, limit: number) {
   const img = new Image(),
     url = URL.createObjectURL(file);
   try {
     img.src = url;
     await img.decode();
-    // HTMLImageElement applies the image's EXIF orientation before drawImage.
-    const x = (img.naturalWidth * opts.left) / 100,
-      y = (img.naturalHeight * opts.top) / 100;
-    const w = (img.naturalWidth * (opts.right - opts.left)) / 100,
-      h = (img.naturalHeight * (opts.bottom - opts.top)) / 100;
+    return frameSlip(img, opts, limit);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+export function frameSlip(source: HTMLCanvasElement | HTMLImageElement, opts: SlipOptions, limit: number) {
+    // HTMLImageElement applies EXIF orientation before drawImage.
+    const width = "naturalWidth" in source ? source.naturalWidth : source.width;
+    const height = "naturalHeight" in source ? source.naturalHeight : source.height;
+    const x = (width * opts.left) / 100, y = (height * opts.top) / 100;
+    const w = (width * (opts.right - opts.left)) / 100, h = (height * (opts.bottom - opts.top)) / 100;
     if (w < 2 || h < 2) throw Error("Confira as margens do recorte.");
     const angle = ((opts.rotation + opts.tilt) * Math.PI) / 180;
     const cw = Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * h;
@@ -59,11 +68,8 @@ export async function renderSlip(file: Blob, opts: typeof imageDefaults, limit: 
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate(angle);
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, x, y, w, h, (-k * w) / 2, (-k * h) / 2, k * w, k * h);
+    ctx.drawImage(source, x, y, w, h, (-k * w) / 2, (-k * h) / 2, k * w, k * h);
     return canvas;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
 }
 export function canvasBlob(c: HTMLCanvasElement) {
   return new Promise<Blob>((ok, fail) =>
@@ -90,9 +96,122 @@ export function filterSlip(raw: HTMLCanvasElement, opts: typeof imageDefaults) {
   return c;
 }
 export async function processedImage(file: Blob, opts: typeof imageDefaults) {
-  return canvasBlob(filterSlip(await renderSlip(file, opts, 840), opts));
+  const raw = await renderSlip(file, opts, 840);
+  const filtered = filterSlip(raw, opts);
+  try {
+    return await canvasBlob(filtered);
+  } finally {
+    raw.width = filtered.width = 0;
+  }
 }
-export type Region = { x0: number; y0: number; x1: number; y1: number };
+export function slipPreview(source: HTMLCanvasElement) {
+  const preview = frameSlip(source, imageDefaults, 1040);
+  return canvasBlob(preview).finally(() => { preview.width = 0; });
+}
+
+export function luminance(source: HTMLCanvasElement) {
+  const { width, height } = source;
+  const pixels = source.getContext("2d")!.getImageData(0, 0, width, height).data;
+  const gray = new Uint8Array(width * height);
+  for (let i = 0; i < gray.length; i++)
+    gray[i] = Math.round(0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2]);
+  return gray;
+}
+
+export function padSlip(source: HTMLCanvasElement) {
+  const padding = Math.max(12, Math.round(Math.min(source.width, source.height) * 0.025));
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width + padding * 2;
+  canvas.height = source.height + padding * 2;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, padding, padding);
+  return canvas;
+}
+
+export function rectifySlip(source: HTMLCanvasElement, [a, b, c, d]: Quad) {
+  const distance = (p: typeof a, q: typeof a) => Math.hypot(p.x - q.x, p.y - q.y);
+  const out = document.createElement("canvas");
+  out.width = Math.round(Math.max(distance(a, b), distance(c, d)));
+  out.height = Math.round(Math.max(distance(a, d), distance(b, c)));
+  const dx1 = b.x - c.x, dx2 = d.x - c.x, dx3 = a.x - b.x + c.x - d.x;
+  const dy1 = b.y - c.y, dy2 = d.y - c.y, dy3 = a.y - b.y + c.y - d.y;
+  const determinant = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(determinant) < 1) return;
+  // Inverse homography from the output rectangle to the four paper corners.
+  const g = (dx3 * dy2 - dx2 * dy3) / determinant;
+  const h = (dx1 * dy3 - dx3 * dy1) / determinant;
+  const ax = b.x - a.x + g * b.x, bx = d.x - a.x + h * d.x;
+  const ay = b.y - a.y + g * b.y, by = d.y - a.y + h * d.y;
+  const input = source.getContext("2d")!.getImageData(0, 0, source.width, source.height).data;
+  const ctx = out.getContext("2d", { willReadFrequently: true })!;
+  const image = ctx.createImageData(out.width, out.height);
+  for (let y = 0; y < out.height; y++) {
+    const v = y / out.height;
+    for (let x = 0; x < out.width; x++) {
+      const u = x / out.width, scale = 1 + g * u + h * v;
+      const sx = (ax * u + bx * v + a.x) / scale, sy = (ay * u + by * v + a.y) / scale;
+      const ix = Math.max(0, Math.min(source.width - 2, Math.floor(sx)));
+      const iy = Math.max(0, Math.min(source.height - 2, Math.floor(sy)));
+      const fx = Math.max(0, Math.min(1, sx - ix)), fy = Math.max(0, Math.min(1, sy - iy));
+      const start = (iy * source.width + ix) * 4, next = start + source.width * 4;
+      const target = (y * out.width + x) * 4;
+      for (let k = 0; k < 3; k++)
+        image.data[target + k] = (input[start + k] * (1 - fx) + input[start + k + 4] * fx) * (1 - fy) +
+          (input[next + k] * (1 - fx) + input[next + k + 4] * fx) * fy;
+      image.data[target + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return out;
+}
+
+export function adaptiveSlip(canvas: HTMLCanvasElement) {
+  const { width, height } = canvas;
+  const gray = luminance(canvas);
+  const stride = width + 1;
+  const integral = new Uint32Array(stride * (height + 1));
+  // Suppress isolated specks and mildly sharpen local edges before thresholding.
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x, v = gray[i];
+      const a = gray[i - 1], b = gray[i + 1], c = gray[i - width], d = gray[i + width];
+      const min = Math.min(a, b, c, d), max = Math.max(a, b, c, d);
+      const mean = (a + b + c + d) / 4;
+      integral[(y + 1) * stride + x + 1] = max - min < 12 && Math.abs(v - mean) > 40
+        ? mean : Math.max(0, Math.min(255, v + (v - mean) * 0.25));
+    }
+  }
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      const i = (y + 1) * stride + x + 1;
+      const v = x === 0 || x === width - 1 || y === 0 || y === height - 1 ? gray[y * width + x] : integral[i];
+      image.data[(y * width + x) * 4] = v;
+      row += v;
+      integral[i] = integral[i - stride] + row;
+    }
+  }
+  const radius = Math.max(12, Math.round(Math.min(width, height) / 32));
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - radius), bottom = Math.min(height, y + radius + 1);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - radius), right = Math.min(width, x + radius + 1);
+      const sum = integral[bottom * stride + right] - integral[top * stride + right] -
+        integral[bottom * stride + left] + integral[top * stride + left];
+      const mean = sum / ((bottom - top) * (right - left));
+      const i = (y * width + x) * 4;
+      const value = image.data[i] < mean - 12 ? 0 : 255;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = value;
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
 export function excerpt(source: HTMLCanvasElement, box: Region) {
   const pad = Math.max(4, Math.round((box.y1 - box.y0) * 0.25));
   const x = Math.max(0, box.x0 - pad),

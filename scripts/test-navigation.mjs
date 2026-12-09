@@ -11,6 +11,7 @@ import { defaultPreferences } from "../lib/schedule.ts";
 const name = process.env.JOUR_BROWSER || "chromium";
 const engine = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright")[name];
 const screenshotDir = "docs/screenshots/navigation";
+const routed = process.env.JOUR_ROUTE_EXPORT === "1";
 let offline = false, ocrRequests = 0;
 const server = createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
@@ -23,8 +24,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type":mime[extname(file)] || "application/octet-stream" }).end(bytes);
   } catch { res.writeHead(404).end(); }
 });
-await new Promise(done => server.listen(0,"127.0.0.1",done));
-const url = "http://127.0.0.1:" + server.address().port + "/";
+if (!routed) await new Promise(done => server.listen(0,"127.0.0.1",done));
+const url = routed ? "http://localhost/" : "http://127.0.0.1:" + server.address().port + "/";
 const date = "2026-12-03", proofID = crypto.randomUUID();
 const fixtures = {
   ...structuredClone(defaultPreferences),
@@ -43,6 +44,13 @@ try {
   context = await engine.launchPersistentContext(await mkdtemp(resolve(".work/jr-")), {
     executablePath:name === "chromium" ? process.env.CHROMIUM_PATH : undefined, viewport:{width:414,height:896},
     hasTouch:true,isMobile:true,locale:"pt-BR",timezoneId:"America/Sao_Paulo",reducedMotion:"reduce",colorScheme:"light",
+    serviceWorkers:routed ? "block" : "allow",
+  });
+  if (routed) await context.route(url + "**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/ocr-v1/")) ocrRequests++;
+    try { await route.fulfill({ path: "out" + (path === "/" ? "/index.html" : path) }); }
+    catch { await route.fulfill({ status:404 }); }
   });
   const page = await context.newPage();
   const errors=[];
@@ -50,7 +58,7 @@ try {
   page.on("pageerror", error=>errors.push(error.message));
   await page.clock.setFixedTime(new Date(date+"T20:10:00Z"));
   await page.goto(url);
-  await page.waitForFunction(()=>!!navigator.serviceWorker.controller,undefined,{polling:150,timeout:20000});
+  if (!routed) await page.waitForFunction(()=>!!navigator.serviceWorker.controller,undefined,{polling:150,timeout:20000});
   assert.equal(ocrRequests,0);
   const nav=page.getByRole("navigation",{name:"Navegação principal"});
   const btn=(label, scope=page)=>scope.getByRole("button",{name:label,exact:typeof label==="string"});
@@ -102,18 +110,43 @@ try {
   // The contextual return retains the inspected date, scroll position and the originating focus.
   const friday=page.locator(".routine-week button").filter({has:page.locator("strong",{hasText:/^2$/})});
   await friday.click();
+  const inspected=page.getByRole("heading",{level:1,name:/2 de dezembro/});
+  await inspected.waitFor();
+  assert.equal(await screen("Hoje").count(),0);
   const point=page.locator(".routine-punch button").first();
   await point.click();await screen("Ponto pessoal").waitFor();
   assert.equal(await page.getByLabel("Data da jornada").inputValue(),"2026-12-02");
-  await back();await screen("Hoje").waitFor();
+  await back();await inspected.waitFor();
   assert.equal(await friday.getAttribute("aria-pressed"),"true");
   await focus(".routine-punch button");
   await tap("Voltar para hoje");
+  await screen("Hoje").waitFor();
+  await layout(414,740,false);
+  const main = page.locator("main");
+  const normalTop = (await main.boundingBox()).y;
+  await main.evaluate(node=>node.scrollTop=130);
+  await page.waitForFunction(()=>document.querySelector(".app-frame").hasAttribute("data-compact-header"));
+  assert.ok((await main.boundingBox()).y < normalTop);
+  const top = await main.evaluate(node=>node.scrollTop);
+  await tap("Datas",nav);await screen("Datas").waitFor();
+  const contract = page.locator(".contract-overview");
+  await contract.getByRole("progressbar").waitFor();
+  assert.equal(await contract.getByText("Término",{exact:true}).isVisible(),false);
+  await contract.getByText("Detalhes do contrato",{exact:true}).click();
+  await contract.getByText("Término",{exact:true}).waitFor();
+  await tap("Hoje",nav);await screen("Hoje").waitFor();
+  await page.waitForFunction(top=>Math.abs(document.querySelector("main").scrollTop-top)<3,top);
+  await main.evaluate(node=>node.scrollTop=0);
+  await page.waitForFunction(()=>!document.querySelector(".app-frame").hasAttribute("data-compact-header"));
+  await tap("Ver comprovante associado");await screen("Comprovantes").waitFor();
+  await tap("Voltar para Hoje");await screen("Hoje").waitFor();
 
   await tap("Calendário",nav);
   await tap("Semana");await tap("Por dia");
   const filter = btn("Pessoal",page.getByRole("group",{name:"Filtros por categoria"}));
   await filter.click();assert.equal(await filter.getAttribute("aria-pressed"),"false");
+  await tap("Datas",nav);await tap("Calendário",nav);
+  assert.equal(await filter.getAttribute("aria-pressed"),"false");
   await btn("Semana",page.getByRole("group",{name:"Visualização do calendário"})).focus();
   for(const width of [1024,1088,1280,1600,414]){
     await layout(width,900,width>=1088);
@@ -127,6 +160,11 @@ try {
   await focus(".time-cal");assert.equal(await btn("Por dia").getAttribute("aria-pressed"),"true");
   assert.equal(await filter.getAttribute("aria-pressed"),"false");await filter.click();
   await tap("Mês");await shot("calendario");
+  const monthly = page.locator(".cal-summary");
+  await monthly.getByText("Dias no Hospital",{exact:true}).waitFor();
+  assert.equal(await monthly.getByText("Dias com programação oficial",{exact:true}).isVisible(),false);
+  await monthly.getByText("Mais do período",{exact:true}).click();
+  await monthly.getByText("Dias com programação oficial",{exact:true}).waitFor();
   await layout(1360,900,true);await shot("lateral");
 
   await tap(/Abrir ajustes/);
@@ -179,13 +217,43 @@ try {
   const png=Buffer.from(await page.evaluate(()=>{const c=document.createElement("canvas");c.width=240;c.height=80;
     const g=c.getContext("2d");g.fillStyle="white";g.fillRect(0,0,240,80);g.fillStyle="black";g.fillText("Comprovante fictício",12,32);return c.toDataURL().split(",")[1];}),"base64");
   await page.locator('input[type=file][multiple]').setInputFiles({name:"ficticio.png",mimeType:"image/png",buffer:png});
+  await page.getByText("Ajustar manualmente",{exact:true}).click();
+  await tap("Girar 90°");
+  await page.getByAltText("Imagem ajustada",{exact:true}).waitFor();
+  await tap("Original");await page.getByAltText("Foto original",{exact:true}).waitFor();
+  await tap("Ajustada");
+  assert.equal(await page.getByRole("link",{name:"Ampliar fotografia em nova aba"}).getAttribute("target"),"_blank");
+  await page.getByText("Ajustar manualmente",{exact:true}).click();
   await tap("Preencher manualmente");await guard(false);await page.getByLabel("Data confirmada").waitFor();
+  for (const width of [320,375,414,1280]) {
+    await layout(width,800,width>=1088);
+    await reflow(page.locator(".scan-review"));
+    assert.ok((await page.locator(".slip-review-preview img").boundingBox()).height <= 144);
+    await page.getByLabel("NSR (opcional)").waitFor();
+    const confirm = btn("Confirmar e salvar");
+    await confirm.scrollIntoViewIfNeeded();
+    const action = await confirm.boundingBox(), viewport = await main.boundingBox();
+    assert.ok(action.y >= viewport.y - 1 && action.y + action.height <= viewport.y + viewport.height + 1);
+  }
+  await layout(414,896,false);
   await guard(true);await screen("Ponto pessoal").waitFor();
 
   await tap("Comprovantes",Ponto);await page.getByText("Fotografia não armazenada",{exact:true}).waitFor();
+  await tap("Lista");
+  await page.getByText("Buscar e filtrar",{exact:true}).click();
+  const libraryFilter = page.getByRole("combobox",{name:"Filtrar",exact:true});
+  await libraryFilter.selectOption("linked");
   await shot("biblioteca");
   await page.locator(".proof-open").click();await sheet.getByText("0012345",{exact:true}).waitFor();
+  await sheet.getByText("Editar informações",{exact:true}).click();
+  await sheet.getByLabel("NSR (opcional)").fill("000556");
+  await tap("Abrir jornada",sheet);await screen("Ponto pessoal").waitFor();
+  await tap("Voltar para Comprovantes");
+  await sheet.getByLabel("NSR (opcional)").waitFor();
+  assert.equal(await sheet.getByLabel("NSR (opcional)").inputValue(),"000556");
   await back();await sheet.waitFor({state:"hidden"});await focus(".proof-open");
+  assert.equal(await libraryFilter.inputValue(),"linked");
+  assert.equal(await btn("Lista").getAttribute("aria-pressed"),"true");
   await back();await screen("Ponto pessoal").waitFor();
   await tap("Estatísticas",Ponto);await page.locator(".stats-lead").waitFor();await shot("estatisticas");
   await back();await screen("Ponto pessoal").waitFor();
@@ -237,14 +305,34 @@ try {
   await page.emulateMedia({reducedMotion:"reduce"});
   await layout(844,390,false);await tap("Calendário",nav);await reflow(page.locator("main"));
 
+  await put({...fixtures,tracking:{...fixtures.tracking,days:{...fixtures.tracking.days,
+    [date]:{...fixtures.tracking.days[date],exit:undefined},
+  }}});
+  const punch = page.getByRole("region",{name:"Ponto pessoal"});
+  await punch.getByText("Jornada em andamento",{exact:true}).waitFor();
+  await punch.getByText("Pendente",{exact:true}).waitFor();
+  const daysWithoutRecords = {...fixtures.tracking.days};
+  delete daysWithoutRecords[date];
+  await put({...fixtures,tracking:{...fixtures.tracking,days:daysWithoutRecords}});
+  await punch.getByText("Entrada prevista",{exact:true}).waitFor();
+  await punch.getByText("Sem registros efetivos.",{exact:true}).waitFor();
+
+  await put({...fixtures,tracking:{...fixtures.tracking,days:{...daysWithoutRecords,
+    [date]:{...fixtures.tracking.days[date],entry:undefined,exit:undefined,occurrence:"Dispensa informada"},
+  }}});
+  await punch.getByText("Dispensa informada",{exact:true}).waitFor();
+  assert.equal(await punch.getByText("Pendente",{exact:true}).count(),0);
+
   await put({...fixtures,theme:"dark",accent:"lavender",density:"compact"});
   await layout(414,896,false);await btn("Ponto",nav).waitFor();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
   await shot("escuro");
-  offline=true;if(name==="chromium")await context.setOffline(true);
-  await page.reload();await btn("Ponto",nav).waitFor();await tap("Ponto",nav);await screen("Ponto pessoal").waitFor();
-  await tap("Comprovantes");await page.getByText("Fotografia não armazenada",{exact:true}).waitFor();
+  if (!routed) {
+    offline=true;if(name==="chromium")await context.setOffline(true);
+    await page.reload();await btn("Ponto",nav).waitFor();await tap("Ponto",nav);await screen("Ponto pessoal").waitFor();
+    await tap("Comprovantes");await page.getByText("Fotografia não armazenada",{exact:true}).waitFor();
+  }
   assert.equal(ocrRequests,0);
   assert.deepEqual(errors,[]);
-  console.log(name+": navegação, foco, rascunhos, offline e "+ratios.length+" verificações de contraste. Menor texto "+Math.min(...ratios.filter(r=>r.minimum===4.5).map(r=>r.value)).toFixed(2)+"; menor controle "+Math.min(...ratios.filter(r=>r.minimum===3).map(r=>r.value)).toFixed(2)+".");
-} finally {await context?.close();server.closeAllConnections();server.close();}
+  console.log(name+": navegação, foco, rascunhos, "+(routed ? "exportação interceptada, " : "offline, ")+ratios.length+" verificações de contraste.");
+} finally {await context?.close();if (server.listening) { server.closeAllConnections();server.close(); }}

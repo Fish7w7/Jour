@@ -22,7 +22,8 @@ const datePattern = new RegExp(
   "gi",
 );
 export function clockCandidate(token: string) {
-  const match = digits(token.trim()).match(/^(\d{2})\s*[:.;h]?\s*(\d{2})$/i);
+  if (!/\d/.test(token)) return "";
+  const match = digits(token.trim()).match(/^(\d{2})\s*[:.;h]?\s*(\d{2})(?::[0-5]\d)?$/i);
   return match && +match[1] < 24 && +match[2] < 60 ? match[1] + ":" + match[2] : "";
 }
 export const serialLabel = /\bN[. \t]*[S5][. \t]*R\b/i;
@@ -52,12 +53,13 @@ export function slipCandidates(text: string) {
       // Relax the separator only in the slot immediately following a valid civil date.
       const token = line
         .slice(match.index! + match[0].length)
-        .match(/^[ \t|,;-]+([\dOIlSBZ]{2}(?:\s*[:.;h]\s*|[ \t]?)[\dOIlSBZ]{2})(?![\w./:-])/i);
+        .match(/^[ \t|,;-]+([\dOIlSBZ]{2}(?:\s*[:.;h]\s*|[ \t]?)[\dOIlSBZ]{2}(?::[\dOIlSBZ]{2})?)(?![\w./:-])/i);
       if (token && clockCandidate(token[1])) times.add(clockCandidate(token[1]));
     }
   }
-  for (const line of punch.length ? punch : stampLines) {
-    for (const match of line.matchAll(/(?<![\w:])([\dOIlSBZ]{2}\s*:\s*[\dOIlSBZ]{2})(?![\w:])/gi)) {
+  const clockLines = punch.length ? stampLines.filter(line => punch.includes(line) || /^\s*(?:hora|hor[aá]rio)\b/i.test(line)) : stampLines;
+  for (const line of clockLines) {
+    for (const match of line.matchAll(/(?<![\w:])([\dOIlSBZ]{2}\s*:\s*[\dOIlSBZ]{2}(?::[\dOIlSBZ]{2})?)(?![\w:])/gi)) {
       const v = clockCandidate(match[1]);
       if (v) times.add(v);
     }

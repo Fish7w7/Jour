@@ -48,6 +48,12 @@
   .app-frame .tab-bar button { flex-direction: row; gap: var(--space-2); }
 }
 @media (max-width: 67.99rem) {
+  .app-frame { --mobile-header-padding: var(--space-4); }
+  .app-frame[data-compact-header], :root[data-jour-keyboard] .app-frame { --mobile-header-padding: var(--space-1); }
+  .app-frame :is(.app-identity,.app-header-actions) {
+    padding-block-start: max(var(--mobile-header-padding), env(safe-area-inset-top));
+  }
+  .app-frame[data-compact-header] .brand-icon, :root[data-jour-keyboard] .app-frame .brand-icon { transform: scale(.85); }
   :root[data-jour-keyboard] .app-frame { height: var(--visible-height,100dvh); grid-template-rows: auto minmax(0,1fr) 0; }
   :root[data-jour-keyboard] .app-frame .tab-dock { display: none; }
   :root[data-jour-keyboard] .sheet[open] {
@@ -55,6 +61,13 @@
     height: auto; bottom: auto; border-radius: var(--radius-card);
   }
   :root[data-jour-keyboard] .sheet.settings-sheet[open] { height: var(--visible-height,100dvh); border-radius: 0; }
+}
+@media (max-width: 67.99rem) and (orientation: landscape) and (max-height: 520px) {
+  .app-frame { --mobile-header-padding: var(--space-1); }
+}
+@media (max-width: 67.99rem) and (prefers-reduced-motion: no-preference) {
+  .app-frame :is(.app-identity,.app-header-actions) { transition: padding-block-start var(--motion-navigation) var(--ease-out); }
+  .app-identity .brand-icon { transition: transform var(--motion-navigation) var(--ease-out); }
 }
 @media (hover:hover) {
   .tab-bar button:not([aria-current]):hover, .app-header-actions .settings-button:hover { background: var(--muted-surface); color: var(--ink); }

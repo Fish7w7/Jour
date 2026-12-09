@@ -13,26 +13,42 @@ const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone:
 const birthdayMonths = Array.from({ length: 12 }, (_, index) =>
   capitalize(monthFormat.format(new Date(Date.UTC(2000, index, 1))).replace(".", "")));
 
-export function Sheet({ title, children, onClose, settings, onBack, backLabel = "Voltar para Ajustes", returnFocusId, restoreScrollTop, variant, actions, onHistoryBack }: {
+export function Sheet({ title, children, onClose, settings, onBack, backLabel = "Voltar para Ajustes", returnFocusId, restoreScrollTop, variant, actions, onHistoryBack, active = true }: {
   title: string; children: ReactNode; onClose: () => void; settings?: boolean; onBack?: () => void; backLabel?: string;
   returnFocusId?: string; restoreScrollTop?: number;
   variant?: "important-date"; actions?: ReactNode; onHistoryBack?: () => void;
+  active?: boolean;
 }) {
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const pointerOnBackdrop = useRef(false);
-  useBackStep(true, onHistoryBack ?? onBack ?? onClose, 2);
+  const suspended = useRef<{ scroll: number; focus: Element | null } | null>(null);
+  useBackStep(active, onHistoryBack ?? onBack ?? onClose, 2);
   useEffect(() => {
-    const dialog = ref.current!;
     const opener = document.activeElement;
-    dialog.showModal();
     return () => {
-      dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (opener instanceof HTMLElement && opener.isConnected && !opener.closest("[hidden]")) opener.focus({ preventScroll: true });
+      });
     };
   }, []);
+  useEffect(() => {
+    if (!active) return;
+    const dialog = ref.current!;
+    const content = body.current!;
+    dialog.showModal();
+    if (suspended.current) {
+      content.scrollTop = suspended.current.scroll;
+      const focus = suspended.current.focus;
+      if (focus instanceof HTMLElement && dialog.contains(focus)) focus.focus({ preventScroll: true });
+    }
+    return () => {
+      suspended.current = { scroll: content.scrollTop, focus: document.activeElement };
+      dialog.close();
+    };
+  }, [active]);
   useEffect(() => {
     if (body.current) body.current.scrollTop = restoreScrollTop ?? 0;
     const target = returnFocusId && body.current?.querySelector(`#${CSS.escape(returnFocusId)}`);

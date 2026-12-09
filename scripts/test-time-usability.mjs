@@ -202,7 +202,6 @@ try {
   await page.getByText(/Leitura concluída|Leitura parcial|OCR indisponível/).waitFor({ timeout: 90000 });
   assert.equal(await label("Data confirmada").inputValue(), "2026-12-03");
   assert.equal(await label("Horário confirmado").inputValue(), "12:56");
-  await page.getByText("Identificação do comprovante", { exact: true }).click();
   assert.equal(await label("NSR (opcional)").inputValue(), "0000168");
   await page.getByText("Revisão do comprovante", { exact: true }).scrollIntoViewIfNeeded();
   await shot("revisao-ocr");
@@ -228,14 +227,14 @@ try {
   await page.getByAltText("Fotografia original", { exact: true }).waitFor();
   await shot("detalhes");
   const dialog = page.getByRole("dialog");
-  await click("Jornada", dialog);
+  await click("Abrir jornada", dialog);
   await click("Voltar para Comprovantes");
   await dialog.waitFor();
   await dialog.getByText("Editar informações", { exact: true }).click();
-  await dialog.getByText("Identificação do comprovante", {exact:true}).click();
   await dialog.getByLabel("NSR (opcional)", { exact: true }).fill("000555");
   await click("Salvar correção", dialog);
-  await dialog.getByText("Informações corrigidas.").waitFor();
+  await dialog.getByText("Dados do comprovante", { exact: true }).click();
+  await dialog.getByText("NSR 000555", { exact: true }).waitFor();
   await click("Fechar painel");
   assert.equal(await button("Lista").getAttribute("aria-pressed"), "true");
   await click("Voltar para Ponto");

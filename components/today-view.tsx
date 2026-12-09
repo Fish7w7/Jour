@@ -67,22 +67,31 @@ function LiveRoutine({ active, entry, today, preferences, style, lookup, onDetai
   const departureTime = date === today && departure?.enabled && official &&
     (official.kind === "hospital" || official.kind === "senac") ? departure[official.kind] : undefined;
   const next = nextRoutine(date, today, now, preferences, lookup);
+  const state = !tracking || tracking.s.waived ? "other" : tracking.s.complete ? "complete" :
+    tracking.j.entry && !tracking.j.exit ? "running" : !tracking.j.entry && !tracking.j.exit ? "planned" : "other";
+  const hasProof = tracking && (tracking.j.attachment ||
+    Object.values(preferences.tracking?.receipts ?? {}).some(receipt => receipt.date === date && receipt.linked));
+  const missingMark = tracking?.s.waived ? "—" : "Pendente";
   return <>
     <Hero entry={entry} style={style} moment={moment ? moment.label : undefined} departure={departureTime && now && now <= departureTime ? departureTime : undefined}
       onDetails={() => onDetails(date)} />
-    {tracking && <section className="routine-punch" aria-label="Ponto pessoal" data-warning={tracking.problems.length ? true : undefined}>
+    {tracking && <section className="routine-punch" aria-label="Ponto pessoal" data-state={state} data-warning={tracking.problems.length ? true : undefined}>
       <div className="routine-punch-header">
         <span className="tile blue"><Icon name="punch" size={19} /></span>
-        <div><h2>Ponto pessoal</h2><strong>{tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
+        <div><h2>Ponto pessoal</h2><strong>{state === "planned" && !tracking.j.occurrence && !tracking.s.problems.length ? "Jornada prevista" : state === "running" && date === today && !tracking.j.occurrence ? "Jornada em andamento" : tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
         <Button variant="text" onClick={event => { event.currentTarget.focus(); onTracking(date, tracking.target); }}>{tracking.action} <Icon name="right" size={15} /></Button>
       </div>
       <dl className="routine-punch-facts">
-        <div><dt>Entrada</dt><dd>{tracking.j.entry?.time ?? "—"}</dd></div>
-        <div><dt>Saída</dt><dd>{tracking.j.exit?.time ?? "—"}</dd></div>
-        <div><dt>{tracking.s.total !== undefined ? "Duração" : tracking.remaining !== undefined ? "Até a saída" : "Previsão de ponto"}</dt>
+        <div><dt>{state === "planned" ? "Entrada prevista" : "Entrada registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.start : tracking.j.entry?.time ?? missingMark}</dd></div>
+        <div><dt>{state === "planned" ? "Saída prevista" : "Saída registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.end : tracking.j.exit?.time ?? missingMark}</dd></div>
+        {(tracking.s.total !== undefined || tracking.remaining !== undefined) && <div><dt>{tracking.s.total !== undefined ? "Duração" : "Até a saída"}</dt>
           <dd>{tracking.s.total !== undefined ? shortDuration(tracking.s.total) : tracking.remaining !== undefined
-            ? shortDuration(tracking.remaining) : tracking.j.shift.start + "–" + tracking.j.shift.end}</dd></div>
+            ? shortDuration(tracking.remaining) : "—"}</dd></div>}
       </dl>
+      {state === "planned" && <p className="muted">Sem registros efetivos.</p>}
+      {hasProof && <Button variant="text" onClick={event => {
+        event.currentTarget.focus({ preventScroll: true }); onTracking(date, "proofs");
+      }}><Icon name="archive" size={16} /> Ver comprovante associado</Button>}
       {!!tracking.problems.length && <p className="routine-punch-warning"><Icon name="alert" size={16} />{tracking.problems.join(" · ")}</p>}
     </section>}
     <section className="routine-next" aria-label={date === today ? "Próximo compromisso" : "Depois desta data"}>

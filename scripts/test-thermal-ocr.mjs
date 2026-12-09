@@ -76,7 +76,7 @@ try {
   const label = (name) => page.getByLabel(name, { exact: true });
   const settings = async () => {
     await click("Abrir ajustes");
-    await click("Ponto pessoal", page.getByRole("dialog"));
+    await click(/^Ponto pessoal/, page.getByRole("dialog"));
   };
   await time("21:00");
   await page.goto("http://127.0.0.1:" + server.address().port);
@@ -97,15 +97,18 @@ try {
     { id: "apagado", date: "03/12/2026", time: "", nsr: "0000048" },
     { id: "duplo", date: "", time: "", nsr: "" },
     { id: "duvida", date: "03/12/2026", time: "", nsr: "0000166" },
+    ...[90, 180, 270].map(turn => ({ id: `rotacao-${turn}`, turn, date: "03/12/2026", time: "12:56", nsr: "0000168" })),
+    { id: "texto", date: "03/12/2026", time: "12:56", nsr: "0000168", turn: 90 },
+    { id: "sem-contorno", date: "", time: "", nsr: "" },
   ];
   for (const spec of fixtures) {
     const fixture = ".work/thermal-fixtures/" + spec.id + ".png";
-    const data = await page.evaluate(({ id, date, time, nsr }) => {
+    const data = await page.evaluate(({ id, date, time, nsr, turn }) => {
       const c = document.createElement("canvas");
       c.width = 1080;
       c.height = id === "duplo" ? 1260 : 730;
       const g = c.getContext("2d");
-      g.fillStyle = "#68665f";
+      g.fillStyle = ["texto", "sem-contorno"].includes(id) ? "#f7f4ea" : "#68665f";
       g.fillRect(0, 0, c.width, c.height);
       function paper(y, d, t, n) {
         g.save();
@@ -115,7 +118,7 @@ try {
         grad.addColorStop(0, id === "sombra" ? "#a79f95" : "#e5e1d9");
         grad.addColorStop(0.6, "#f7f4ea");
         grad.addColorStop(1, "#e6e3da");
-        g.fillStyle = grad;
+        g.fillStyle = id === "texto" ? "#f7f4ea" : grad;
         g.fillRect(0, 0, 950, 570);
         g.scale(0.82, 1);
         g.font = (id === "sombra" ? "24" : "30") + "px monospace";
@@ -134,6 +137,10 @@ try {
       if (id === "duplo") {
         paper(35, "03/12/2026", "12:56", "0000168");
         paper(650, "02/12/2026", "17:08", "0000086");
+      } else if (id === "sem-contorno") {
+        g.font = "30px monospace";
+        g.fillStyle = "#444";
+        g.fillText("TEXTO ISOLADO", 140, 120);
       } else
         paper(
           45,
@@ -141,7 +148,15 @@ try {
           id === "espacos" ? time.replace(":", "") : id === "duvida" ? "12:56   12:58" : time,
           id === "espacos" ? "000 568" : nsr,
         );
-      return c.toDataURL().split(",")[1];
+      if (!turn) return c.toDataURL().split(",")[1];
+      const rotated = document.createElement("canvas");
+      rotated.width = turn % 180 ? c.height : c.width;
+      rotated.height = turn % 180 ? c.width : c.height;
+      const ctx = rotated.getContext("2d");
+      ctx.translate(rotated.width / 2, rotated.height / 2);
+      ctx.rotate(turn * Math.PI / 180);
+      ctx.drawImage(c, -c.width / 2, -c.height / 2);
+      return rotated.toDataURL().split(",")[1];
     }, spec);
     const bytes = Buffer.from(data, "base64");
     if (baseline) await writeFile(fixture, bytes);
@@ -155,10 +170,10 @@ try {
       .setInputFiles({ name: spec.id + ".png", mimeType: "image/png", buffer: input });
     if (!baseline && spec.id === "inclinacao") {
       const shotStart = performance.now();
-      await page.getByText("Recorte, orientação e contraste", { exact: true }).click();
+      await page.getByText("Ajustar manualmente", { exact: true }).click();
       await page.locator(".crop-original").scrollIntoViewIfNeeded();
       await shot("recorte");
-      await page.getByText("Recorte, orientação e contraste", { exact: true }).click();
+      await page.getByText("Ajustar manualmente", { exact: true }).click();
       began += performance.now() - shotStart;
     }
     await click("Reconhecer texto");
@@ -178,6 +193,28 @@ try {
     const warnings = await page.locator(".time-notice:visible, .ocr-conflict:visible").allTextContents();
     results.push({ id: spec.id, expected, fields, elapsed, warnings });
     if (!baseline) assert.deepEqual(fields, expected, spec.id);
+    if (!baseline && spec.turn) {
+      const crop = spec.id === "texto" ? "Recorte pela região de texto" : "Recorte pelo contorno do papel";
+      await page.getByText(`${crop} · Rotação de ${360 - spec.turn}°`, { exact: true }).waitFor();
+      await click("Original");
+      await page.getByAltText("Foto original", { exact: true }).waitFor();
+      await click("Ajustada");
+      await page.getByAltText("Imagem ajustada", { exact: true }).waitFor();
+    }
+    if (!baseline && spec.id === "rotacao-90") {
+      await page.getByText("Ajustar manualmente", { exact: true }).click();
+      const suggestedWidth = await page.locator(".crop-original i").evaluate(element => parseFloat(element.style.width));
+      assert.ok(suggestedWidth < 100, "O ajuste manual deve abrir com o recorte sugerido");
+      await click("Restaurar enquadramento");
+      assert.equal(await page.locator(".crop-original i").evaluate(element => element.style.width), "100%");
+      await click("Auto ajustar");
+      await page.getByText("Recorte pelo contorno do papel · Rotação de 270°", { exact: true }).waitFor({ timeout: 90000 });
+      assert.equal(await label("Horário confirmado").inputValue(), spec.time);
+    }
+    if (!baseline && spec.id === "sem-contorno") {
+      await page.getByText("Enquadramento original mantido", { exact: true }).waitFor();
+      await page.getByText(/Leitura incerta/).waitFor();
+    }
     if (!baseline && spec.id==="estreito"){
       await page.setViewportSize({width:320,height:720});
       const style=await page.addStyleTag({content:"html{font-size:125%}"});
@@ -265,7 +302,7 @@ try {
     acceptDialog = true;
     await dlg.getByText("Salvo · 12:58", { exact: true }).waitFor();
     await click("Salvar correção", dlg);
-    await dlg.getByText("Informações corrigidas.", { exact: true }).waitFor();
+    await page.locator(".proof-open").filter({ hasText: "12:56" }).waitFor();
     const snapshot = await page.evaluate(async () => {
       const db = await new Promise((ok) => {
         const r = indexedDB.open("rotina-aprendiz", 1);

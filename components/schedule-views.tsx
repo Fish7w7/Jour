@@ -48,12 +48,15 @@ export function WeekStrip({ selected, today, onSelect, onMove, lookup, items }: 
 }
 
 export function DateHeading({ today, date = today, onReset }: { today: string; date?: string; onReset?: () => void }) {
-  return <div className="routine-heading">
-    <div><h1 tabIndex={-1}>Hoje</h1><time dateTime={today}>{capitalize(formatDate(today, { weekday: "long", day: "numeric", month: "long" }))}</time></div>
-    {date !== today && <div className="routine-selected">
-      <span><strong>Consultando</strong> <time dateTime={date}>{longDate(date)}</time></span>
-      <Button variant="text" onClick={onReset}>Voltar para hoje</Button>
-    </div>}
+  return <div className="routine-heading" data-consulting={date !== today || undefined}>
+    <div><h1 tabIndex={-1}>{date === today ? "Hoje" : <time dateTime={date}>{capitalize(longDate(date))}</time>}</h1>
+      {date === today && <time dateTime={today}>{capitalize(formatDate(today, { weekday: "long", day: "numeric", month: "long" }))}</time>}</div>
+    {date !== today && (
+      <Button variant="text" onClick={event => {
+        event.currentTarget.parentElement?.querySelector("h1")?.focus({ preventScroll: true });
+        onReset?.();
+      }}>Voltar para hoje</Button>
+    )}
   </div>;
 }
 

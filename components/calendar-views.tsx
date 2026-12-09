@@ -123,7 +123,7 @@ export function MonthSummary({ counts, date }: { counts: ReturnType<typeof month
   ];
   const [primary, secondary] = [rows.slice(0,4), rows.slice(4)];
   return <section className="panel cal-summary">
-    <h2>Resumo mensal</h2><p>{capitalize(monthLabel(date))} · Todas as categorias</p>
+    <header><h2>Resumo mensal</h2><p>{capitalize(monthLabel(date))} · Todas as categorias</p></header>
     <dl className="cal-summary-primary">{primary.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
     <details><DisclosureTitle>Mais do período</DisclosureTitle>
       <dl>{secondary.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>

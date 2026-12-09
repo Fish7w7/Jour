@@ -5,6 +5,7 @@ import { type Birthday, type Preferences, type upcomingDates } from "../lib/sche
 import { Icon } from "./icon";
 import { birthdayOccurrences, contractStatus, dateSearch } from "../lib/today";
 import { Progress } from "./schedule-views";
+import { DisclosureTitle } from "./disclosure-title";
 
 type ImportantDate = ReturnType<typeof upcomingDates>[number];
 type DateListProps = {
@@ -18,7 +19,8 @@ type DateListProps = {
 const previewCount = 3;
 const contractDate = (date: string) => formatDate(date, { day: "numeric", month: "short", year: "numeric" });
 
-export function DatesView({ today, important, preferences, onDate, onBirthday }: {
+export function DatesView({ active = true, today, important, preferences, onDate, onBirthday }: {
+  active?: boolean;
   today: string;
   important: ImportantDate[];
   preferences: Preferences;
@@ -42,7 +44,7 @@ export function DatesView({ today, important, preferences, onDate, onBirthday }:
     }
   }, [showAllDates]);
 
-  useBackStep(showAllDates, () => changeView(false));
+  useBackStep(active && showAllDates, () => changeView(false));
   function changeView(allDates: boolean) {
     if (allDates) overviewScroll.current = allDatesButton.current?.closest("main")?.scrollTop ?? 0;
     changedView.current = true;
@@ -94,13 +96,15 @@ function ContractOverview({ today }: { today: string }) {
     <div className="contract-heading"><h2 id="contract-title"><Icon name="flag" size={18} /> Contrato de aprendizagem</h2><span>{label}</span></div>
     <p className="contract-count"><strong>{days}</strong> <span>{days === 1 ? "dia corrido restante" : "dias corridos restantes"}</span></p>
     <div className="contract-track">
-      <div className="contract-progress-label"><span>Tempo de contrato decorrido</span><strong>{elapsed}%</strong></div>
       <Progress today={today} />
     </div>
-    <dl className="contract-dates">
-      <div><dt>Início</dt><dd><time dateTime={start}>{contractDate(start)}</time></dd></div>
-      <div><dt>Término</dt><dd><time dateTime={end}>{contractDate(end)}</time></dd></div>
-    </dl>
+    <details><DisclosureTitle>Detalhes do contrato</DisclosureTitle>
+      <dl className="contract-dates">
+        <div><dt>Início</dt><dd><time dateTime={start}>{contractDate(start)}</time></dd></div>
+        <div><dt>Término</dt><dd><time dateTime={end}>{contractDate(end)}</time></dd></div>
+        <div><dt>Tempo transcorrido</dt><dd>{elapsed}%</dd></div>
+      </dl>
+    </details>
   </section>;
 }
 
