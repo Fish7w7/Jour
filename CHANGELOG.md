@@ -1,5 +1,27 @@
 # Histórico de versões
 
+## 1.11.2 — Correções de interface e navegação
+
+### Navegação
+
+- Restaurada a barra inferior flutuante no celular, com margens, cantos arredondados e a aba atual destacada por um fundo preenchido. A navegação lateral em telas largas não mudou.
+- O cabeçalho mantém a mesma altura durante a rolagem.
+
+### Hoje
+
+- O próximo compromisso passa a considerar também os que começam mais tarde no mesmo dia.
+- A programação do dia não repete a atividade principal nem o próximo compromisso, e não aparece vazia.
+- O cartão do dia ficou mais compacto, com a ação de adicionar junto a ele quando não há outros itens.
+
+### Datas e Calendário
+
+- Favoritos, aniversários e próximas datas aparecem agrupados, com menos espaço vazio.
+- Corrigidos separadores duplicados e quebras de texto do Calendário em telas de 320 px.
+
+### Ponto e comprovantes
+
+- Corrigidos os contornos duplicados dos seletores na revisão de comprovantes.
+
 ## 1.11.1 — Correções visuais e usabilidade
 
 ### Interface
