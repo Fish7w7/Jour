@@ -1,5 +1,22 @@
 # Histórico de versões
 
+## 1.11.0 — Comprovantes e navegação
+
+### Comprovantes
+
+- O Jour tenta girar, recortar e melhorar a legibilidade da foto antes de ler o comprovante. A foto original fica disponível para comparação e o ajuste manual continua à mão.
+- Data, horário, tipo e NSR ficam juntos na revisão. O Jour sinaliza leituras incertas ou divergentes e sugere empresa ou local quando identifica essa informação.
+
+### Interface
+
+- O cabeçalho fica mais compacto ao rolar no celular. O cartão de Ponto pessoal diferencia horários previstos, registros em andamento e jornadas concluídas.
+- O cartão do contrato mostra os dados principais e permite expandir os detalhes. O resumo mensal do Calendário dá mais espaço aos indicadores principais e agrupa as outras contagens em **Mais do período**.
+
+### Navegação
+
+- A aba Hoje mostra a data consultada no título e oferece **Voltar para hoje** quando outra data está selecionada.
+- Ao voltar entre telas, o Jour recupera a seleção, os filtros e a posição da página quando aplicável. Se você abrir a jornada durante a revisão de um comprovante, pode voltar ao formulário com a edição em andamento.
+
 ## 1.10.0 — Experience & Design Rework
 
 ### Jour Design System

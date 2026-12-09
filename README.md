@@ -4,7 +4,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.10.0 — Experience & Design Rework
+## Jour 1.11.0 — Comprovantes e navegação
 
 - **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
 - **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra flutuante em telas compactas vira uma navegação lateral em telas largas.
@@ -14,7 +14,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 | --- | --- |
 | ![Hoje com a barra flutuante](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral](docs/screenshots/navigation/lateral.png) |
 
-[Notas da v1.10.0](docs/release-v1.10.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.9.1)
+[Notas da v1.11.0](docs/release-v1.11.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.10.0)
 
 ## Rodar localmente
 
@@ -41,11 +41,13 @@ Em **Gerenciar fotografias**, filtre por período, exporte uma seleção ou remo
 
 Em **Ajustes → Dados e armazenamento**, exporte um JSON com dados e preferências ou um ZIP com as fotografias disponíveis. O Jour verifica a integridade das imagens do ZIP e aceita backups anteriores. Na mesclagem, respeita as fotos descartadas intencionalmente. Guarde a cópia fora do navegador para recuperá-la se os dados do site forem apagados.
 
-Em **Ponto → Digitalizar comprovante**, fotografe ou importe uma imagem. Ajuste o recorte e confira data, horário e NSR nos trechos ampliáveis. Se houver leituras divergentes, escolha a alternativa que corresponde ao papel ou informe o valor manualmente. Após salvar, abra a jornada, conclua ou digitalize o próximo comprovante. Em lote, consulte o resumo para abrir os comprovantes salvos, resolver associações ou reprocessar apenas os itens com erro.
+Em **Ponto → Digitalizar comprovante**, fotografe ou importe uma imagem e toque em **Reconhecer texto**. Confira data, horário, tipo e NSR na revisão. Se houver leituras divergentes, escolha a alternativa que corresponde ao papel ou informe o valor manualmente. Após salvar, abra a jornada, conclua ou digitalize o próximo comprovante. Em lote, consulte o resumo para abrir os comprovantes salvos, resolver associações ou reprocessar apenas os itens com erro.
 
 Para reler um comprovante, abra **Comprovantes → Detalhes do comprovante → Editar informações → Reler fotografia original**. Compare a nova leitura com os valores salvos. A correção requer confirmação, entra no histórico e pode reabrir a conferência. A fotografia original e os horários pessoais são preservados.
 
 O Tesseract.js roda em um Web Worker local. A primeira leitura com conexão ou a opção **Preparar OCR offline** disponibiliza o motor e o modelo no dispositivo. Os ajustes de imagem usam uma cópia. O texto bruto do OCR é descartado. A localização usa uma consulta de primeiro plano iniciada pelo usuário. A preferência de coordenadas exatas é independente do registro de proximidade.
+
+Ao selecionar **Reconhecer texto**, o Jour testa quatro orientações e procura o contorno do papel ou uma região de texto. A foto inteira é mantida quando o recorte é incerto. A revisão permite alternar entre as imagens, corrigir data, horário e NSR e ajustar o recorte manualmente. **Auto ajustar** refaz a preparação automática.
 
 Com Web Push ativo, o servidor recebe a inscrição do dispositivo, a revisão e um plano de lembretes. Para o ponto, esse plano contém as categorias ativas, os horários previstos, as exceções, as datas das semanas conferidas e dois indicadores por data para suprimir avisos de entrada e saída. Uma dispensa suprime ambos. A opção de pendências antigas inclui a primeira data a rever. Horários registrados, motivos, coordenadas e imagens permanecem no dispositivo. Ao salvar mudanças, o cliente substitui o plano e o Worker recalcula as tarefas pendentes do D1. Desativar o ponto remove sua parte do plano na próxima sincronização. Desativar Web Push revoga a inscrição. Um registro offline só pode cancelar avisos no servidor quando o dispositivo volta a se comunicar com ele.
 
@@ -53,4 +55,4 @@ Para repetir a avaliação do OCR, gere o build e execute `node scripts/test-the
 
 ## Limitações conhecidas
 
-Revise a leitura do OCR antes de salvar. A precisão em papel térmico real, o desempenho no iPhone XR físico e a orientação EXIF em capturas reais ainda aguardam avaliação. O recorte e a correção de inclinação são manuais. O formato visual dos seletores de data depende do navegador e do sistema. GPS em campo, VoiceOver em aparelho e entrega de Web Push com o iPhone bloqueado ainda aguardam verificação. O PDF é gerado pela impressão do navegador e o backup com fotografias tem limite de 128 MB na exportação.
+Revise a leitura do OCR antes de salvar. Papel muito apagado, vários comprovantes na mesma foto e perspectiva acentuada podem exigir ajuste manual ou uma nova foto. A precisão em papel térmico real, o desempenho no iPhone XR físico e a orientação EXIF em capturas reais ainda aguardam avaliação. O formato visual dos seletores de data depende do navegador e do sistema. GPS em campo, VoiceOver em aparelho e entrega de Web Push com o iPhone bloqueado ainda aguardam verificação. O PDF é gerado pela impressão do navegador e o backup com fotografias tem limite de 128 MB na exportação.
