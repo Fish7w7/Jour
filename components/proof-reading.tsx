@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Worker } from "tesseract.js";
 import { brDate } from "../lib/dates";
 import { openOCR, type SlipOptions } from "../lib/slip-image";
@@ -122,6 +122,7 @@ export function ReadingFields({
   previous?: Values;
   typeField?: ReactNode;
 }) {
+  const fieldId = useId();
   const display = (key: Field, value: string) => (key === "date" && value ? brDate(value) : value);
   function field(key: Field) {
     const records = reading?.values[key] ?? [];
@@ -141,41 +142,38 @@ export function ReadingFields({
     const label =
       key === "date" ? "Data confirmada" : key === "time" ? "Horário confirmado" : "NSR (opcional)";
     return (
-      <section className="ocr-field" key={key}>
+      <div className="ocr-field" data-field={key} key={key}>
         <label>
           {label}
           <input
             type={key === "date" ? "date" : key === "time" ? "time" : "text"}
             inputMode={key === "nsr" ? "numeric" : undefined}
             maxLength={key === "nsr" ? 20 : undefined}
+            aria-describedby={reading && state !== "Reconhecido" ? `${fieldId}-${key}` : undefined}
             value={value}
             onChange={(e) => onChange(key, e.target.value)}
           />
         </label>
-        {reading && state !== "Reconhecido" && <small className="ocr-field-status">{state}</small>}
+        {reading && state !== "Reconhecido" && <small id={`${fieldId}-${key}`} className="ocr-field-status" data-warning={choices.length > 1 || reading.uncertain[key] || undefined}>{state}</small>}
         {previous && <p>Salvo · {display(key, previous[key]) || "Não informado"}</p>}
         {choices.length > 1 ? (
-          <div className="ocr-conflict">
-            <p>
-              Confira {key === "time" ? "o horário" : key === "date" ? "a data" : "o NSR"} impresso ou informe
-              outro valor.
-            </p>
+          <div className="ocr-conflict" role="group" aria-label={`Alternativas de ${fieldTitles[key]}`}>
             {choices.map((v) => (
               <button
                 type="button"
                 key={v}
-                className="secondary-button"
+                className="ocr-option"
                 aria-pressed={v === value}
                 onClick={() => onChange(key, v)}
               >
-                {display(key, v)} · {records.find((r) => r.value === v)?.source}
+                <strong>{display(key, v)}</strong><span className="sr-only"> · </span><small>{records.find((r) => r.value === v)?.source}</small>
               </button>
             ))}
           </div>
         ) : (
           reading && identified && identified !== value && <p>Leitura · {display(key, identified)}</p>
         )}
-      </section>
+      </div>
     );
   }
   return (
@@ -188,7 +186,7 @@ export function ReadingFields({
       <div className="ocr-priority">
         {field("date")}
         {field("time")}
-        {typeField && <div className="ocr-field">{typeField}</div>}
+        {typeField && <div className="ocr-field" data-field="type">{typeField}</div>}
         {field("nsr")}
       </div>
       {reading?.inconsistent && !reading.multiple && <p className="ocr-field-status">Leitura incerta. Confira os campos sinalizados com a foto.</p>}

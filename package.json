@@ -1,6 +1,6 @@
 {
   "name": "jour",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "private": true,
   "scripts": {
     "predev": "node scripts/prepare-ocr.mjs",

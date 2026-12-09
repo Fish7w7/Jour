@@ -7,7 +7,19 @@
 .rail-settings-label { display: none; }
 .app-main { grid-area: main; min-width: 0; }
 .app-main:focus { outline: none; }
-.app-content { max-width: 65rem; margin-inline: auto; min-width: 0; }
+.app-content {
+  --jour-heading: clamp(1.55rem, 4.7vw, 2.1rem);
+  --jour-section: 1.0625rem;
+  --jour-group-gap: clamp(.85rem, 3vw, 1.25rem);
+  --jour-inset: clamp(.625rem, 2.6vw, 1rem);
+  max-width: 65rem; margin-inline: auto; min-width: 0;
+}
+.app-content :is(.routine-heading, .cal-title, .time-page-heading) h1 {
+  font-size: var(--jour-heading); font-weight: 745; letter-spacing: -.035em; line-height: 1.13;
+}
+.app-content :is(.section-heading, .dates-section-heading) h2 {
+  font-size: var(--jour-section); letter-spacing: -.015em;
+}
 .tab-dock { grid-area: nav; }
 .tab-bar [aria-current="page"] svg { stroke-width: 2.2; }
 .tab-bar button { min-inline-size: 0; line-height: 1.25; }
@@ -48,10 +60,24 @@
   .app-frame .tab-bar button { flex-direction: row; gap: var(--space-2); }
 }
 @media (max-width: 67.99rem) {
-  .app-frame { --mobile-header-padding: var(--space-4); }
-  .app-frame[data-compact-header], :root[data-jour-keyboard] .app-frame { --mobile-header-padding: var(--space-1); }
+  .app-frame { --mobile-header-padding: var(--space-2); }
+  .app-frame[data-compact-header], :root[data-jour-keyboard] .app-frame { --mobile-header-padding: 0px; }
   .app-frame :is(.app-identity,.app-header-actions) {
-    padding-block-start: max(var(--mobile-header-padding), env(safe-area-inset-top));
+    padding-block: calc(env(safe-area-inset-top) + var(--mobile-header-padding)) var(--space-1);
+  }
+  .app-frame .brand-icon { width: 1.9rem; height: 1.9rem; border-radius: .65rem; }
+  .app-frame .settings-button { box-shadow: none; border-color: transparent; background: transparent; }
+  .app-frame .app-main { padding-block: var(--space-2) var(--space-4); }
+  .app-frame .tab-dock {
+    background: var(--surface); border-top: 1px solid var(--line);
+    padding: 0 max(var(--space-2), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--space-2), env(safe-area-inset-left));
+  }
+  .app-frame .tab-bar { max-width: 31rem; background: transparent; border: 0; border-radius: 0; padding: 0; gap: 0; box-shadow: none; }
+  .app-frame .tab-bar button { position: relative; padding: 3px 1px; gap: 2px; border-radius: 0; font-size: var(--text-caption); }
+  .app-frame .tab-bar button svg { width: 1.1rem; height: 1.1rem; }
+  .app-frame .tab-bar [aria-current="page"] { background: transparent; }
+  .app-frame .tab-bar [aria-current="page"]::before {
+    content: ""; position: absolute; inset: 0 32% auto; height: 2px; background: currentColor; border-radius: 2px;
   }
   .app-frame[data-compact-header] .brand-icon, :root[data-jour-keyboard] .app-frame .brand-icon { transform: scale(.85); }
   :root[data-jour-keyboard] .app-frame { height: var(--visible-height,100dvh); grid-template-rows: auto minmax(0,1fr) 0; }

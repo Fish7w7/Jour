@@ -506,7 +506,7 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                 {files.length===0?"Nenhum comprovante":files.length===1?"1 comprovante":files.length+" comprovantes"} nesta data
               </button>
             </section>
-            <section className="time-card" aria-label="Registros e revisão">
+            <section className="time-card time-resource-list" aria-label="Registros e revisão">
               <h2>Registros e revisão</h2>
               {(Object.keys(toolsList) as (keyof typeof toolsList)[]).map((a) => (
                 <button className="time-row" key={a} aria-label={a} onClick={() => navigate(a)}>

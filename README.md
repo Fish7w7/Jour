@@ -4,17 +4,17 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.11.0 — Comprovantes e navegação
+## Jour 1.11.1 — Correções visuais e usabilidade
 
 - **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
-- **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra flutuante em telas compactas vira uma navegação lateral em telas largas.
+- **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra inferior compacta vira uma navegação lateral em telas largas.
 - **Ajustes** oferece busca com acesso direto ao resultado. Em **Aparência**, experimente temas, cores de destaque e estilos de cartão nas prévias. Escolha a densidade Confortável ou Compacta.
 
 | Hoje no celular | Calendário no desktop |
 | --- | --- |
-| ![Hoje com a barra flutuante](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral](docs/screenshots/navigation/lateral.png) |
+| ![Hoje no celular em uma versão anterior](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral em uma versão anterior](docs/screenshots/navigation/lateral.png) |
 
-[Notas da v1.11.0](docs/release-v1.11.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.10.0)
+[Notas da v1.11.1](docs/release-v1.11.1.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.11.0)
 
 ## Rodar localmente
 

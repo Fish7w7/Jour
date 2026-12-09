@@ -94,8 +94,8 @@ function ContractOverview({ today }: { today: string }) {
   const { days, elapsed, start, end, label } = contractStatus(today);
   return <section className="contract-overview" aria-labelledby="contract-title">
     <div className="contract-heading"><h2 id="contract-title"><Icon name="flag" size={18} /> Contrato de aprendizagem</h2><span>{label}</span></div>
-    <p className="contract-count"><strong>{days}</strong> <span>{days === 1 ? "dia corrido restante" : "dias corridos restantes"}</span></p>
     <div className="contract-track">
+      <p className="contract-count"><strong>{days}</strong> <span>{days === 1 ? "dia corrido restante" : "dias corridos restantes"}</span></p>
       <Progress today={today} />
     </div>
     <details><DisclosureTitle>Detalhes do contrato</DisclosureTitle>

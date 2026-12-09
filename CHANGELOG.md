@@ -1,5 +1,25 @@
 # Histórico de versões
 
+## 1.11.1 — Correções visuais e usabilidade
+
+### Interface
+
+- Refinada a apresentação das quatro abas, com hierarquia visual mais consistente e melhor aproveitamento do espaço no celular.
+- A aba Hoje recebeu uma organização mais clara da atividade principal e do Ponto pessoal.
+- O Calendário passou a destacar a grade e utilizar controles e filtros mais discretos.
+- As informações de jornadas e datas ficaram mais compactas e organizadas.
+
+### Comprovantes
+
+- Corrigida a disposição dos campos na revisão, eliminando espaços vazios desnecessários.
+- Melhorada a apresentação de leituras divergentes e alternativas de reconhecimento.
+- Reorganizados a prévia da imagem e os controles de ajuste.
+
+### Navegação
+
+- Reduzida a altura da barra inferior e padronizados títulos, espaçamentos e áreas de toque.
+- Corrigidos problemas de disposição dos elementos em telas pequenas.
+
 ## 1.11.0 — Comprovantes e navegação
 
 ### Comprovantes

@@ -66,25 +66,27 @@ export function SlipAdjustment({ file, gray, adjustment, manual, onManual, onAut
   }, [file, manual, recognizedPreview]);
 
   return <>
-    <figure className="slip-review-preview">
-      <Photo blob={original ? file : adjusted ?? file} zoom alt={!original && adjusted ? "Imagem ajustada" : "Foto original"} />
-      <figcaption>
+    <div className="slip-review-media">
+      <figure className="slip-review-preview">
+        <Photo blob={original ? file : adjusted ?? file} zoom alt={!original && adjusted ? "Imagem ajustada" : "Foto original"} />
+      </figure>
+      <div className="slip-media-controls">
         {adjusted ? <div className="slip-image-choice" role="group" aria-label="Versão da fotografia">
           <button type="button" aria-pressed={original} onClick={() => setOriginal(true)}>Original</button>
           <button type="button" aria-pressed={!original} onClick={() => setOriginal(false)}>Ajustada</button>
         </div> : <small>Foto original</small>}
-      </figcaption>
-    </figure>
-    {adjustment?.automatic && !manual && <small>
-      {adjustment.crop === "papel" ? "Recorte pelo contorno do papel" : adjustment.crop === "texto"
-        ? "Recorte pela região de texto" : "Enquadramento original mantido"}
-      {adjustment.options.rotation ? ` · Rotação de ${adjustment.options.rotation}°` : ""}
-      {adjustment.rectified ? " · Perspectiva corrigida" : ""}
-    </small>}
+        {adjustment?.automatic && !manual && <small>
+          {adjustment.crop === "papel" ? "Recorte pelo contorno do papel" : adjustment.crop === "texto"
+            ? "Recorte pela região de texto" : "Enquadramento original mantido"}
+          {adjustment.options.rotation ? ` · Rotação de ${adjustment.options.rotation}°` : ""}
+          {adjustment.rectified ? " · Perspectiva corrigida" : ""}
+        </small>}
+        {(adjustment || manual) && <button type="button" className="text-button" disabled={disabled} onClick={onAutomatic}>Auto ajustar</button>}
+      </div>
+    </div>
     {manualPreview && !manualPreview.blob && <p role="status">Não foi possível preparar a prévia. Confira as margens ou use o ajuste automático.</p>}
     <div className="slip-review-actions">
       {actions}
-      {(adjustment || manual) && <button type="button" className="text-button" disabled={disabled} onClick={onAutomatic}>Auto ajustar</button>}
     </div>
     <details className="slip-manual-tools">
       <DisclosureTitle>Ajustar manualmente</DisclosureTitle>
