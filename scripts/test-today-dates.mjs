@@ -123,9 +123,16 @@ try {
   await write(p);
   await hero.getByText("Começa em 1h10min").waitFor();
   await hero.getByText("Hora de sair · 12:05").waitFor();
+  const program = page.locator(".routine-program");
   await next.getByText("Almoço com Clara").waitFor();
+  // Each item appears once: day card, next commitment or programme.
+  assert.equal(await program.getByText("Almoço com Clara").count(),0);
+  assert.equal(await next.getByText("Atividade prática 21").count(),0);
+  assert.equal(await program.getByText("Atividade prática 21").count(),0);
   await contrast();
-  assert.equal(await page.locator(".routine-program li").filter({hasText:/Simultâneo/}).count(),3);
+  // The overlapping main activity stays in the day card; the lunch is marked in the next commitment.
+  await next.getByText(/Simultâneo/).waitFor();
+  assert.equal(await page.locator(".routine-program li").filter({hasText:/Simultâneo/}).count(),1);
   await page.locator(".routine-program").getByText("Sem horário",{exact:true}).waitFor();
   await shot("hoje-antes");
   await button(/Almoço com Clara/,next).click(); await page.getByRole("dialog").getByText("Almoço com Clara",{exact:true}).waitFor();
@@ -148,6 +155,9 @@ try {
   await page.setViewportSize({width:414,height:896});
   await select("2026-12-04"); await hero.getByText("Senac",{exact:true}).waitFor();
   assert.equal(await punch.count(),0);
+  // A day with nothing beyond its main activity keeps the add action without an empty section.
+  assert.equal(await page.getByRole("heading",{name:"Programação do dia",exact:true}).count(),0);
+  await button("Adicionar à programação",page.locator(".routine-add")).waitFor();
   assert.equal(await hero.getByText(/Começa em|andamento|encerrado/i).count(),0);
   await shot("hoje-senac");
   await select("2026-12-05"); await hero.getByText("Folga",{exact:true}).waitFor();
@@ -160,8 +170,8 @@ try {
   await datesTab();
   await heading("Favoritas").waitFor();
   assert.ok(await page.locator(".contract-overview").evaluate(node => node.getBoundingClientRect().bottom <= document.querySelector(".date-favorites").getBoundingClientRect().top));
-  await page.getByText("Lia Monteiro",{exact:true}).waitFor();
-  await page.getByText(/22 anos/).waitFor();
+  await page.locator(".dates-birthdays").getByText("Lia Monteiro",{exact:true}).waitFor();
+  await page.locator(".dates-birthdays").getByText(/22 anos/).waitFor();
   await shot("datas");
   await tap("Ver todas"); await heading("Todas as datas").waitFor();
   assert.equal(await heading("Todas as datas").evaluate(node => node === document.activeElement),true);
@@ -187,9 +197,9 @@ try {
   await page.getByLabel("Dia",{exact:true}).fill("9");
   await page.getByLabel("Mês",{exact:true}).selectOption("12");
   await tap("Salvar aniversário");
-  await page.getByText("Nina Dias",{exact:true}).waitFor();
-  await button(/Nina Dias/).click(); await page.getByLabel("Nome").fill("Nina Alves"); await tap("Salvar aniversário");
-  await page.getByText("Nina Alves",{exact:true}).waitFor();
+  await page.locator(".dates-birthdays").getByText("Nina Dias",{exact:true}).waitFor();
+  await button(/Nina Dias/,page.locator(".dates-birthdays")).click(); await page.getByLabel("Nome").fill("Nina Alves"); await tap("Salvar aniversário");
+  await page.locator(".dates-birthdays").getByText("Nina Alves",{exact:true}).waitFor();
 
   await tap("Hoje"); await button("Adicionar",page.locator(".routine-program")).click();
   await tap("Adicionar anotação"); await page.getByLabel("Título").fill("Revisar cronograma");
@@ -197,7 +207,7 @@ try {
   await button(/Revisar cronograma/).click(); await tap("Editar anotação");
   await page.getByLabel("Título").fill("Organizar cronograma"); await tap("Salvar anotação");
   await button(/Organizar cronograma/).waitFor();
-  await tap("Calendário"); await page.getByText("Organizar cronograma",{exact:true}).waitFor();
+  await tap("Calendário"); await page.locator(".jour-calendar").getByText("Organizar cronograma",{exact:true}).waitFor();
 
   await write(completed,date+"T21:00:00Z"); await punch.getByText("Jornada completa").waitFor();
   await punch.getByText("3h58min",{exact:true}).waitFor();

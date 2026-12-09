@@ -74,10 +74,29 @@ test("programação usa simultaneidade e antecipa compromisso pessoal real", () 
   assert.equal(routineHours(rows[0]), "Sem horário");
   assert.equal(routineHours(lookup("2026-12-05").find(item => item.source === "personal")), "Dia inteiro");
   assert.deepEqual([...simultaneous(rows)].sort(), ["personal:reminder","personal:visit","schedule:" + day]);
-  assert.equal(nextRoutine(day, day, "11:59", p, lookup).sourceId, "visit");
-  assert.equal(nextRoutine(day, day, "13:01", p, lookup).sourceId, "reminder");
-  assert.equal(nextRoutine(day, "2026-12-02", "11:59", p, lookup).date, "2026-12-04");
-  assert.equal(nextRoutine("2026-12-04", day, "11:59", p, lookup).sourceId, "all-day");
+  assert.equal(nextRoutine(day, "11:59", p, lookup).sourceId, "visit");
+  assert.equal(nextRoutine(day, "13:01", p, lookup).sourceId, "reminder");
+  assert.equal(nextRoutine(day, "13:30", p, lookup).date, "2026-12-04");
+  assert.equal(nextRoutine("2026-12-04", undefined, p, lookup).sourceId, "all-day");
+});
+
+test("próximo compromisso ignora a atividade do cartão sem descartar itens distintos com o mesmo título", () => {
+  const p = fixture(), title = agendaDay(day, {}).event.title;
+  p.personalEvents = [{ id: "twin", date: day, type: "appointment", title, startTime: "13:00", endTime: "17:00" }];
+  const lookup = calendarLookup(p);
+  // The day card stands for the schedule entry only; the simultaneous personal twin is still eligible.
+  assert.equal(nextRoutine(day, "08:00", p, lookup).id, "personal:twin");
+  assert.ok(nextRoutine(day, "13:00", p, lookup).date > day);
+  p.personalEvents.push({ id: "evening", date: day, type: "reminder", title: "Ligar", startTime: "18:30" },
+    { id: "tomorrow", date: "2026-12-04", type: "appointment", title, startTime: "07:00" });
+  assert.equal(nextRoutine(day, "15:00", p, calendarLookup(p)).sourceId, "evening");
+  assert.equal(nextRoutine(day, "18:30", p, calendarLookup(p)).sourceId, "tomorrow");
+});
+
+test("próximo compromisso fica vazio quando não há nada adiante e ignora anotações", () => {
+  const p = fixture();
+  p.personalEvents = [{ id: "note", date: "2030-01-02", type: "note", title: "Só anotação" }];
+  assert.equal(nextRoutine("2030-01-01", "08:00", p, calendarLookup(p)), undefined);
 });
 
 test("datas, aniversários e contrato mantêm as ocorrências nas viradas", () => {

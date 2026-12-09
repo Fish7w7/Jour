@@ -23,27 +23,40 @@ export function TodayView({ active = true, today, date, onSelect, preferences, s
   const lookup = useMemo(() => calendarLookup({ birthdays, overrides, dates, personalEvents }), [birthdays, overrides, dates, personalEvents]);
   const entry = agendaDay(date, overrides);
   const items = lookup(date), simultaneousIds = simultaneous(items);
-  const additionalItems = items.filter(item => !(entry.event.startTime && entry.event.endTime &&
-    item.source === (entry.personal ? "override" : "official") && item.title === entry.event.title && !simultaneousIds.has(item.id)));
+  const [now, setNow] = useState<string>();
+  useCivilMinute(at => setNow(timeNow(at)), active && date === today);
+  const next = nextRoutine(date, date === today ? now : undefined, preferences, lookup);
+  // The day card and the next commitment already show their item, so the programme lists the others.
+  const additionalItems = items.filter(item => item.id !== "schedule:" + date && item.id !== next?.id);
   const favorite = upcomingDates(today).find(item => dates[item.title]?.favorite);
   const birthday = birthdayOccurrences(birthdays, today)[0];
   const contract = contractStatus(today);
+  const add = <Button variant="text" aria-haspopup="dialog" onClick={e => {
+    e.currentTarget.focus({ preventScroll: true }); onCreate(date);
+  }}><Icon name="plus" size={17} /> {additionalItems.length ? "Adicionar" : "Adicionar à programação"}</Button>;
   return <div className="routine-page">
     <DateHeading today={today} date={date} onReset={() => onSelect(today)} />
     <div className="routine-layout">
       <WeekStrip selected={date} today={today} lookup={day => agendaDay(day, overrides)} items={lookup}
         onSelect={onSelect} onMove={step => onSelect(shiftPeriod(date, "week", step))} />
       <LiveRoutine active={active} key={date === today ? "live" : "static"} entry={entry} today={today} preferences={preferences} style={style}
-        lookup={lookup} onDetails={onDetails} onItem={onItem} onTracking={onTracking}>
-      <section className="routine-program" aria-label="Programação do dia">
-        <SectionHeading title="Programação do dia">
-          <Button variant="text" aria-haspopup="dialog" onClick={e => { e.currentTarget.focus(); onCreate(date); }}><Icon name="plus" size={17} /> Adicionar</Button>
-        </SectionHeading>
-        {additionalItems.length > 0 ? <ul className="routine-list date-reveal" key={date}>{additionalItems.map(item =>
-          <li key={item.id}><RoutineRow item={item} simultaneous={simultaneousIds.has(item.id)} onOpen={onItem} /></li>
-        )}</ul> : !items.length && <p className="muted">Nenhum item na programação deste dia.</p>}
-      </section>
+        onDetails={onDetails} onTracking={onTracking}>
+        {!additionalItems.length && <div className="routine-add">{add}</div>}
       </LiveRoutine>
+      {additionalItems.length > 0 && <section className="routine-program" aria-label="Programação do dia">
+        <SectionHeading title="Programação do dia">{add}</SectionHeading>
+        <ul className="routine-list date-reveal" key={date}>{additionalItems.map(item =>
+          <li key={item.id}><RoutineRow item={item} simultaneous={simultaneousIds.has(item.id)} onOpen={onItem} /></li>
+        )}</ul>
+      </section>}
+      {next && <section className="routine-next" aria-label={date === today ? "Próximo compromisso" : "Depois desta data"}>
+        <SectionHeading title={date === today ? "Próximo compromisso" : "Depois desta data"} />
+        <div className="routine-next-card">
+          <time dateTime={next.date}>{next.date === date ? relativeDay(date, next.date) :
+            date === today ? <>{relativeDay(date, next.date)} <span>· {longDate(next.date)}</span></> : capitalize(longDate(next.date))}</time>
+          <RoutineRow item={next} simultaneous={next.date === date && simultaneousIds.has(next.id)} onOpen={onItem} />
+        </div>
+      </section>}
       <section className="routine-milestones" aria-label="Marcos e datas">
         <SectionHeading title="Marcos e datas"><Button variant="text" onClick={onDates}>Ver Datas <Icon name="right" size={15} /></Button></SectionHeading>
         <ul className="routine-list">
@@ -57,10 +70,9 @@ export function TodayView({ active = true, today, date, onSelect, preferences, s
   </div>;
 }
 
-function LiveRoutine({ active, entry, today, preferences, style, lookup, onDetails, onItem, onTracking, children }: {
-  active: boolean; entry: Entry; today: string; preferences: Preferences; style: Appearance["cardStyle"]; lookup: (date: string) => CalendarItem[];
-  onDetails: (date: string) => void; onItem: (item: CalendarItem) => void; onTracking: (date: string, target: TrackingTarget) => void;
-  children: ReactNode;
+function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTracking, children }: {
+  active: boolean; entry: Entry; today: string; preferences: Preferences; style: Appearance["cardStyle"];
+  onDetails: (date: string) => void; onTracking: (date: string, target: TrackingTarget) => void; children?: ReactNode;
 }) {
   const [now, setNow] = useState<string>();
   const { date } = entry.event;
@@ -70,21 +82,19 @@ function LiveRoutine({ active, entry, today, preferences, style, lookup, onDetai
   const departure = preferences.notifications?.departure, official = entry.official;
   const departureTime = date === today && departure?.enabled && official &&
     (official.kind === "hospital" || official.kind === "senac") ? departure[official.kind] : undefined;
-  const next = nextRoutine(date, today, now, preferences, lookup);
   const state = !tracking || tracking.s.waived ? "other" : tracking.s.complete ? "complete" :
     tracking.j.entry && !tracking.j.exit ? "running" : !tracking.j.entry && !tracking.j.exit ? "planned" : "other";
   const hasProof = tracking && (tracking.j.attachment ||
     Object.values(preferences.tracking?.receipts ?? {}).some(receipt => receipt.date === date && receipt.linked));
   const missingMark = tracking?.s.waived ? "—" : "Pendente";
-  return <>
-    <div className="routine-day">
+  return <div className="routine-day">
     <Hero entry={entry} style={style} moment={moment ? moment.label : undefined} departure={departureTime && now && now <= departureTime ? departureTime : undefined}
       onDetails={() => onDetails(date)} />
     {tracking && <section className="routine-punch" aria-label="Ponto pessoal" data-state={state} data-warning={tracking.problems.length ? true : undefined}>
       <div className="routine-punch-header">
         <Icon name="punch" size={18} className="routine-punch-icon" />
         <div><h2>Ponto pessoal</h2><strong>{state === "planned" && !tracking.j.occurrence && !tracking.s.problems.length ? "Jornada prevista" : state === "running" && date === today && !tracking.j.occurrence ? "Jornada em andamento" : tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
-        <Button variant="text" onClick={event => { event.currentTarget.focus(); onTracking(date, tracking.target); }}>{tracking.action} <Icon name="right" size={15} /></Button>
+        <Button variant="text" onClick={event => { event.currentTarget.focus({ preventScroll: true }); onTracking(date, tracking.target); }}>{tracking.action} <Icon name="right" size={15} /></Button>
       </div>
       <dl className="routine-punch-facts">
         <div><dt>{state === "planned" ? "Entrada prevista" : "Entrada registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.start : tracking.j.entry?.time ?? missingMark}</dd></div>
@@ -99,17 +109,8 @@ function LiveRoutine({ active, entry, today, preferences, style, lookup, onDetai
       }}><Icon name="archive" size={16} /> Ver comprovante associado</Button>}
       {!!tracking.problems.length && <p className="routine-punch-warning"><Icon name="alert" size={16} />{tracking.problems.join(" · ")}</p>}
     </section>}
-    </div>
     {children}
-    <section className="routine-next" aria-label={date === today ? "Próximo compromisso" : "Depois desta data"}>
-      <SectionHeading title={date === today ? "Próximo compromisso" : "Depois desta data"} />
-      {next ? <div className="routine-next-card">
-        <time dateTime={next.date}>{date === today && next.date === today ? "Hoje, mais tarde" : date === today ? <>{relativeDay(date, next.date)} <span>· {longDate(next.date)}</span></> :
-          capitalize(longDate(next.date))}</time>
-        <RoutineRow item={next} onOpen={onItem} />
-      </div> : <p className="muted">Nenhum compromisso futuro agendado.</p>}
-    </section>
-  </>;
+  </div>;
 }
 
 function Milestone({ icon, name, value, onOpen }: { icon: "flag" | "dates" | "gift"; name: string; value: string; onOpen: () => void }) {

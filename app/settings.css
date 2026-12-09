@@ -69,7 +69,7 @@
 .settings-content .cal-color-settings[open] summary { border-block-end: var(--border-width) solid var(--line); margin-block-end: var(--space-2); }
 
 /* Style the resting surface while keeping the platform picker and its behavior. */
-.settings-content .form-stack select {
+:is(.settings-content .form-stack, .scan-review) select {
   appearance: none;
   background-color: var(--surface);
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
@@ -78,8 +78,9 @@
   background-repeat: no-repeat;
   padding-inline-end: 1.9rem;
 }
+.scan-review select { background-color: var(--bg); }
 @media (forced-colors: active) {
-  .settings-content .form-stack select { appearance: auto; background-image: none; }
+  :is(.settings-content .form-stack, .scan-review) select { appearance: auto; background-image: none; }
 }
 
 .appearance-preview { padding: var(--settings-inset); background: var(--surface); }

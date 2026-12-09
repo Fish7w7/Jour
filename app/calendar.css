@@ -196,7 +196,10 @@
 .cal-events .routine-row-copy { min-width: 0; }
 .cal-events .cal-note-excerpt { max-width: 100%; }
 .cal-agenda section + section { margin-top: var(--content-gap); border-top: 0; }
-.cal-summary { padding: var(--space-2) 0 0; min-width: 0; overflow-wrap: anywhere; background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.cal-summary { padding: 0; min-width: 0; overflow-wrap: anywhere; background: transparent; border: 0; border-radius: 0; }
+.cal-secondary .time-row.time-cal { min-height: var(--touch-target); padding-block: var(--space-1); border-radius: var(--radius-control); box-shadow: none; flex-wrap: wrap; gap: 0 var(--space-2); }
+/* On narrow screens the status moves whole to its own line instead of splitting both texts. */
+.cal-secondary .time-cal > b { margin-inline-start: auto; white-space: nowrap; }
 .cal-summary h2 { font-size: var(--jour-section); font-weight: 700; margin-block-end: var(--space-1); }
 .cal-summary header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); }
 .cal-summary .cal-summary-primary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2); }
@@ -212,9 +215,12 @@
   .cal-layout[data-view="agenda"] { grid-template-columns: minmax(0, .75fr) minmax(0, 1.4fr); }
 }
 @media (max-width: 360px) {
-  .cal-picker, .cal-summary { padding-inline: min(var(--content-gap), 12px); }
+  .cal-picker { padding-inline: min(var(--content-gap), 12px); }
   .cal-period { flex-wrap: wrap; }
   .cal-period h2 { flex: 1 0 min(100%, 10rem); }
   .cal-period > div { margin-inline-start: auto; }
+  .cal-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cal-filters button { justify-content: flex-start; }
+  .cal-filter-empty { grid-column: 1 / -1; }
   .cal-weekdays span { font-size: min(.75rem, 6.6cqi); }
 }

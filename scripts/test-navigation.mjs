@@ -97,6 +97,15 @@ try {
   assert.equal(await nav.getByRole("button").count(),3);
   const dock = await nav.boundingBox(), content=await page.locator("main").boundingBox();
   assert.ok(dock.y >= content.y + content.height - 1);
+  // The compact dock is a floating capsule with a filled selection, not an edge-to-edge bar.
+  const capsule = await page.locator(".tab-bar").evaluate(node => {
+    const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+    return { left:box.left, right:innerWidth - box.right, bottom:innerHeight - box.bottom, radius:parseFloat(style.borderRadius),
+      shadow:style.boxShadow, selected:getComputedStyle(node.querySelector('[aria-current="page"]')).backgroundColor };
+  });
+  assert.ok(capsule.left >= 8 && capsule.right >= 8 && capsule.bottom >= 8 && capsule.radius >= 16, JSON.stringify(capsule));
+  assert.notEqual(capsule.shadow,"none");
+  assert.notEqual(capsule.selected,"rgba(0, 0, 0, 0)");
   if(name==="chromium") await page.keyboard.press("Tab");
   else await page.locator(".skip-main").focus();
   await focus(".skip-main");
@@ -126,7 +135,8 @@ try {
   const normalTop = (await main.boundingBox()).y;
   await main.evaluate(node=>node.scrollTop=130);
   await page.waitForFunction(()=>document.querySelector(".app-frame").hasAttribute("data-compact-header"));
-  assert.ok((await main.boundingBox()).y < normalTop);
+  // Scrolling must not resize the header, or the content moves under the finger.
+  assert.equal((await main.boundingBox()).y, normalTop);
   const top = await main.evaluate(node=>node.scrollTop);
   await tap("Datas",nav);await screen("Datas").waitFor();
   const contract = page.locator(".contract-overview");

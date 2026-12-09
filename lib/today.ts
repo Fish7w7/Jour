@@ -70,11 +70,11 @@ export function routineHours(item: CalendarItem) {
   return item.personalType === "note" ? "Sem horário" : itemHours(item);
 }
 
-export function nextRoutine(date: string, today: string, now: string | undefined, preferences: Preferences, lookup: (date: string) => CalendarItem[]) {
-  if (date === today && now) {
-    const item = lookup(date).find(item => item.startTime && item.startTime > now && item.personalType !== "note");
-    if (item) return item;
-  }
+// The earliest upcoming item the day card does not already show. `now` is given only when `date` is today.
+export function nextRoutine(date: string, now: string | undefined, preferences: Preferences, lookup: (date: string) => CalendarItem[]) {
+  const later = now && lookup(date).find(item => item.id !== "schedule:" + date && item.personalType !== "note" &&
+    item.startTime && item.startTime > now);
+  if (later) return later;
   const next = nextCommitment(date, preferences.overrides);
   const personalDates = (preferences.personalEvents ?? []).filter(item => item.type !== "note" && item.date > date)
     .map(item => item.date).sort();
