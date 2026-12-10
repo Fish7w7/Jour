@@ -4,9 +4,10 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.11.2 — Correções de interface e navegação
+## Jour 1.12.0 — OCR inteligente e Ponto pessoal
 
 - **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
+- **Comprovantes** são enquadrados automaticamente e lidos no próprio aparelho, com revisão antes de salvar.
 - **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra inferior flutuante vira uma navegação lateral em telas largas.
 - **Ajustes** oferece busca com acesso direto ao resultado. Em **Aparência**, experimente temas, cores de destaque e estilos de cartão nas prévias. Escolha a densidade Confortável ou Compacta.
 
@@ -14,7 +15,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 | --- | --- |
 | ![Hoje no celular em uma versão anterior](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral em uma versão anterior](docs/screenshots/navigation/lateral.png) |
 
-[Notas da v1.11.2](docs/release-v1.11.2.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.11.1)
+[Notas da v1.12.0](docs/release-v1.12.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.11.2)
 
 ## Rodar localmente
 
@@ -45,9 +46,9 @@ Em **Ponto → Digitalizar comprovante**, fotografe ou importe uma imagem e toqu
 
 Para reler um comprovante, abra **Comprovantes → Detalhes do comprovante → Editar informações → Reler fotografia original**. Compare a nova leitura com os valores salvos. A correção requer confirmação, entra no histórico e pode reabrir a conferência. A fotografia original e os horários pessoais são preservados.
 
-O Tesseract.js roda em um Web Worker local. A primeira leitura com conexão ou a opção **Preparar OCR offline** disponibiliza o motor e o modelo no dispositivo. Os ajustes de imagem usam uma cópia. O texto bruto do OCR é descartado. A localização usa uma consulta de primeiro plano iniciada pelo usuário. A preferência de coordenadas exatas é independente do registro de proximidade.
+O Tesseract.js roda em um Web Worker local. A primeira leitura com conexão ou a opção **Preparar OCR offline** disponibiliza o motor e o modelo no dispositivo. Navegadores com WebAssembly SIMD usam um motor mais rápido; os demais usam o motor básico. Os ajustes de imagem usam uma cópia. O texto bruto do OCR é descartado. A localização usa uma consulta de primeiro plano iniciada pelo usuário. A preferência de coordenadas exatas é independente do registro de proximidade.
 
-Ao selecionar **Reconhecer texto**, o Jour testa quatro orientações e procura o contorno do papel ou uma região de texto. A foto inteira é mantida quando o recorte é incerto. A revisão permite alternar entre as imagens, corrigir data, horário e NSR e ajustar o recorte manualmente. **Auto ajustar** refaz a preparação automática.
+Ao selecionar **Reconhecer texto**, o Jour procura o contorno do papel ou uma região de texto e lê primeiro a orientação mais provável. Outras orientações e tratamentos só são tentados quando a leitura é fraca. A foto inteira é mantida quando o recorte é incerto. A revisão permite alternar entre as imagens, corrigir data, horário e NSR e ajustar o recorte manualmente. **Auto ajustar** refaz a preparação automática.
 
 Com Web Push ativo, o servidor recebe a inscrição do dispositivo, a revisão e um plano de lembretes. Para o ponto, esse plano contém as categorias ativas, os horários previstos, as exceções, as datas das semanas conferidas e dois indicadores por data para suprimir avisos de entrada e saída. Uma dispensa suprime ambos. A opção de pendências antigas inclui a primeira data a rever. Horários registrados, motivos, coordenadas e imagens permanecem no dispositivo. Ao salvar mudanças, o cliente substitui o plano e o Worker recalcula as tarefas pendentes do D1. Desativar o ponto remove sua parte do plano na próxima sincronização. Desativar Web Push revoga a inscrição. Um registro offline só pode cancelar avisos no servidor quando o dispositivo volta a se comunicar com ele.
 

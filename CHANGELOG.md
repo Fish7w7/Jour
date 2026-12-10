@@ -1,5 +1,28 @@
 # Histórico de versões
 
+## 1.12.0 — OCR inteligente e Ponto pessoal
+
+### Comprovantes
+
+- Melhorado o enquadramento automático, inclusive para comprovantes pequenos ou inclinados.
+- Aprimorada a correção de perspectiva e a preservação do conteúdo. Quando o recorte não é seguro, a foto é mantida inteira.
+- Mantidas as opções de comparação e ajuste manual.
+- Corrigido o desaparecimento dos campos da revisão durante a edição da data. Uma nova leitura mantém o que já foi corrigido.
+- Datas no futuro ou com mais de um ano passam a ser sinalizadas para conferência.
+
+### Desempenho
+
+- Reconhecimento de texto otimizado com um motor mais rápido em dispositivos compatíveis.
+- Reduzidas as tentativas desnecessárias em fotografias com leitura confiável.
+- Melhorados o reaproveitamento dos resultados e o cancelamento das leituras.
+
+### Ponto pessoal
+
+- Reorganizada a apresentação das jornadas e dos horários.
+- Melhoradas as informações de entrada, saída e duração. Dias dispensados não mostram pendências.
+- Aprimorada a comparação entre registros pessoais e comprovantes.
+- Facilitado o acesso à digitalização, ao registro manual e aos comprovantes associados.
+
 ## 1.11.2 — Correções de interface e navegação
 
 ### Navegação
