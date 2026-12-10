@@ -22,7 +22,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   const path = url.pathname === "/index.html" ? "/" : url.pathname;
-  if (["/ocr-v1/worker.min.js","/ocr-v1/core.wasm.js","/ocr-v1/eng.traineddata.gz"].includes(path)) {
+  if (["/ocr-v1/worker.min.js","/ocr-v1/core.wasm.js","/ocr-v1/core-simd.wasm.js","/ocr-v1/eng.traineddata.gz"].includes(path)) {
     event.respondWith((async()=>{
       const cache=await caches.open("jour-ocr-v1");
       const cached=await cache.match(path);

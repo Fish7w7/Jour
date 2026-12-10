@@ -31,6 +31,7 @@ import {
   record,
   status,
   timeNow,
+  discrepancy,
 } from "../lib/time-tracking";
 import { emptyTracker, occurrences, sides, type Geo, type Side, type WriteTracker } from "../lib/time-model";
 import { fingerprint } from "../lib/receipts";
@@ -41,6 +42,7 @@ import { journeyLabel } from "../lib/journey-display";
 import { useCivilMinute } from "./civil-clock";
 import { JourneySummary } from "./journey-summary";
 import { Button, Feedback } from "./ui";
+import { ProofDifferences } from "./proof-difference";
 import { Icon } from "./icon";
 import { ReceiptLibrary, Scanner } from "./time-receipts";
 import type { TrackingTarget } from "../lib/today";
@@ -133,6 +135,14 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
   const grouped = useMemo(() => receiptsByDate(t.receipts), [t.receipts]);
   const files = grouped.get(date) ?? [];
   const problems = issues(date, p, today, now, files);
+  const different = problems.includes("Horários divergentes");
+  const otherProblems = problems.filter((problem) => problem !== "Horários divergentes");
+  const canQuick = active && date === today && !s.waived && !j[next];
+  const nothingDue = s.waived && !j.entry && !j.exit;
+  // Reading the receipt is the suggested path once a side has no proof and nothing is waiting to be associated.
+  const scanFirst = !canQuick && !nothingDue && !different && active && date <= today && files.every((r) => r.linked) &&
+    (["entry", "exit"] as const).some((k) => !files.some((r) => r.linked && r.side === k));
+  const [detailsDate, setDetailsDate] = useState("");
   const unresolved = useMemo(
     () =>
       [...new Set([...practiceDates(p), ...Object.keys(t.days), ...grouped.keys()])].filter(
@@ -188,6 +198,11 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
     setArea(a);
     message("");
     document.querySelector("main")?.scrollTo(0, 0);
+  }
+  function openProofs(open?: string) {
+    navigate("Comprovantes");
+    setLibraryDate(date);
+    setLibraryScope({ open });
   }
   function edit(d: string, k: Side) {
     setManual(d);
@@ -274,16 +289,16 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
               tone={problems.length ? "warning" : s.complete ? "complete" : "info"} receipts={files}
               plan={active ? "Prevista · " + j.shift.start + "–" + j.shift.end + " · " + duration(end - start) :
                 event.kind === "senac" ? "Atividade teórica no Senac." : date > schedule.contract.end ? "Contrato encerrado." : ""}
-              showRecords={active || !!t.days[date]}>
+              showRecords={active || !!t.days[date]} expected={active} waived={s.waived}>
               {(active || t.days[date]) && <>
+                  {different && <ProofDifferences receipts={files} day={j} onOpen={openProofs} />}
                   {s.total !== undefined && <div className="shift-total">
                     <span><strong>{duration(s.total)}</strong> registrados</span>
                     <small>{new Intl.NumberFormat("pt-BR", { signDisplay: "exceptZero" }).format(s.total - (end - start))} min em relação à previsão</small>
                   </div>}
                   {date === today && !j.exit && !s.waived && active && (!c.startDate || date >= c.startDate || !!t.days[date]) && <>
                     {j.entry && n < end && <div className="shift-meter">
-                      <small>Até a saída prevista · {j.shift.end}</small>
-                      <strong>{shortDuration(end - n)}</strong>
+                      <span>Faltam <strong>{shortDuration(end - n)}</strong> para a saída prevista</span>
                       <progress aria-label="Tempo decorrido até a saída prevista"
                         value={Math.min(elapsed, Math.max(1, end - minutes(j.entry.time)))} max={Math.max(1, end - minutes(j.entry.time))} />
                       <small>{shortDuration(elapsed)} desde a entrada registrada</small>
@@ -291,34 +306,44 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                     {!j.entry && <p className="shift-time-context">{n < start ? "Início previsto em " + shortDuration(start - n) :
                       n < end ? "Atividade prevista em andamento · Entrada sem registro" : "Horário previsto encerrado · Entrada sem registro"}</p>}
                   </>}
-                  <details className="shift-tolerance">
-                    <DisclosureTitle>Tolerâncias da jornada</DisclosureTitle>
-                    <p>Entrada {clock(Math.max(0, start - j.shift.early))}–{clock(Math.min(1439, start + j.shift.early))} · Saída{" "}
-                      {clock(Math.max(0, end - j.shift.late))}–{clock(Math.min(1439, end + j.shift.late))}</p>
-                  </details>
-                  {active && date === today && !s.waived && !j[next] && (
+                  {j.note && <p className="shift-note">{j.note}</p>}
+                  {!!otherProblems.length && <Feedback tone="warning">{otherProblems.join(" · ")}</Feedback>}
+                  {canQuick && (
                     <Button ref={quickAction} disabled={pending} onClick={quick}>
                       Registrar {sides[next].toLowerCase()} agora
                     </Button>
                   )}
-                  {active && date <= today && (
-                    <div className="time-buttons">
-                      <button className="text-button" onClick={() => setPanel("occurrence")}>
-                        Ocorrência / observação
-                      </button>
-                    </div>
-                  )}
-                  {j.note && <p>{j.note}</p>}
-                  {!!problems.length && <Feedback tone="warning">{problems.join(" · ")}</Feedback>}
                 </>}
+              {!!files.length && (
+                <button className="time-row shift-proofs" onClick={() => openProofs()}>
+                  <span><Icon name="archive" size={17} />{files.length === 1 ? "1 comprovante" : files.length + " comprovantes"} nesta data</span>
+                  <Icon name="right" size={16} />
+                </button>
+              )}
+              {(active || t.days[date]) && (
+                <div className="shift-footer">
+                  {!nothingDue && <details className="shift-tolerance">
+                    <DisclosureTitle>Tolerâncias</DisclosureTitle>
+                    <p>Entrada {clock(Math.max(0, start - j.shift.early))}–{clock(Math.min(1439, start + j.shift.early))} · Saída{" "}
+                      {clock(Math.max(0, end - j.shift.late))}–{clock(Math.min(1439, end + j.shift.late))}</p>
+                  </details>}
+                  {active && date <= today && (
+                    <button className="text-button" onClick={() => setPanel("occurrence")}>
+                      Ocorrência / observação
+                    </button>
+                  )}
+                </div>
+              )}
             </JourneySummary>
             <div className="jour-shortcuts">
-              <button onClick={() => navigate("Digitalização")}>
-                <Icon name="scan" /> Digitalizar comprovante
+              <button data-primary={scanFirst} aria-label="Digitalizar comprovante" aria-describedby="scan-hint" onClick={() => navigate("Digitalização")}>
+                <Icon name="scan" />
+                <span><b>Digitalizar comprovante</b><small id="scan-hint">Lê os dados pela foto do papel</small></span>
               </button>
               {active && date <= today && (
-                <button onClick={() => edit(date, next)}>
-                  <Icon name="punch" /> Registro manual
+                <button aria-label="Registro manual" aria-describedby="manual-hint" onClick={() => edit(date, next)}>
+                  <Icon name="punch" />
+                  <span><b>Registro manual</b><small id="manual-hint">Você digita o horário, sem foto</small></span>
                 </button>
               )}
             </div>
@@ -378,16 +403,30 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                   )}
               </section>
             )}
-            <details className="time-card">
+            <details className="time-card journey-details" open={detailsDate === date}
+              onToggle={(e) => setDetailsDate(e.currentTarget.open ? date : "")}>
               <DisclosureTitle>Detalhes e alterações da jornada</DisclosureTitle>
-              {(["entry", "exit"] as const).map(
-                (k) =>
-                  j[k] && (
-                    <p key={k}>
-                      {sides[k]} · {j[k]!.time} · {j[k]!.source} {j[k]!.location?.state}
-                    </p>
-                  ),
-              )}
+              {(j.entry || j.exit) && <>
+                <h3>Registros</h3>
+                {(["entry", "exit"] as const).map(
+                  (k) =>
+                    j[k] && (
+                      <p key={k}>
+                        {sides[k]} · {j[k]!.time} · {j[k]!.source} {j[k]!.location?.state}
+                      </p>
+                    ),
+                )}
+              </>}
+              {!!files.length && <>
+                <h3>Comprovantes</h3>
+                {files.map((r) => (
+                  <button key={r.id} className="time-row" onClick={() => openProofs(r.id)}>
+                    <span>{r.side ? sides[r.side] : "Arquivo"} · {r.time ?? "sem horário"}</span>
+                    <span>{discrepancy(r, j) || (r.linked ? "Associado" : j.attachment === r.id ? "Anexo da ocorrência" : "Sem associação")}</span>
+                  </button>
+                ))}
+              </>}
+              <h3>Histórico de alterações</h3>
               <JourneyHistory history={j.history} />
               {!!t.days[date] && (
                 <button
@@ -496,15 +535,6 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                   ))}
                 </ul>
               </details>
-              <button
-                className="text-button"
-                onClick={() => {
-                  navigate("Comprovantes");
-                  setLibraryDate(date);
-                }}
-              >
-                {files.length===0?"Nenhum comprovante":files.length===1?"1 comprovante":files.length+" comprovantes"} nesta data
-              </button>
             </section>
             <section className="time-card time-resource-list" aria-label="Registros e revisão">
               <h2>Registros e revisão</h2>

@@ -797,7 +797,7 @@
 
 .time-screen > .report-screen[hidden] { display:none !important; }
 
-.ocr-review { display: grid; gap: var(--space-2); min-width: 0; container-type: inline-size; }
+.ocr-review { display: grid; gap: var(--space-2); min-width: 0; }
 .ocr-field { display: grid; align-content: start; gap: var(--space-1); min-width: 0; container-type: inline-size; }
 .ocr-field label { min-width: 0; }
 .ocr-field :is(input,select), .scan-review :is(input,select) {
@@ -806,11 +806,10 @@
 }
 .ocr-field :is(input[type="date"],input[type="time"]) { -webkit-appearance: none; appearance: none; text-align: start; }
 .ocr-field input::-webkit-date-and-time-value { min-width: 0; text-align: start; }
-.ocr-priority { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: .8rem var(--space-3); }
-@container (min-width: 20rem) {
-  .ocr-priority:not(:has(:is([data-field="date"], [data-field="time"]) .ocr-conflict)) { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .ocr-priority [data-field="type"], .ocr-priority [data-field="nsr"] { grid-column: 1 / -1; }
-}
+/* Two columns when each fits 9.5rem. A container query here made Chromium collapse the grid while the date was typed. */
+.ocr-priority { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9.5rem, calc(50% - var(--space-2)))), 1fr)); align-items: start; gap: .8rem var(--space-3); }
+.ocr-priority[data-conflict] { grid-template-columns: minmax(0,1fr); }
+.ocr-priority [data-field="type"], .ocr-priority [data-field="nsr"] { grid-column: 1 / -1; }
 .ocr-field-status, .ocr-field p { font-size:var(--text-caption); color:var(--muted); overflow-wrap:anywhere; }
 .ocr-field-status[data-warning] { color: var(--warning); }
 .slip-review-media {
@@ -879,17 +878,40 @@
 .time-pair [data-missing="true"] strong { color: var(--muted); }
 .shift-total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .shift-total strong { font-size: var(--text-section); }
-.shift-meter { padding: var(--space-2) var(--space-3); }
+.shift-meter { padding: var(--space-2) var(--space-3); gap: var(--space-1); }
+.shift-meter strong { font-size: var(--text-section); }
 .shift-meter progress { background: var(--surface); }
-.shift-tolerance { border-bottom: 1px solid var(--line); }
 .shift-tolerance p { padding-bottom: var(--space-2); }
+.shift-context { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); }
+.time-shift .shift-context h2 { margin: 0; font-size: var(--text-support); font-weight: 650; color: var(--muted); }
+.time-shift .shift-state { font-size: var(--text-section); line-height: var(--leading-heading); }
+.time-shift .time-pair [data-missing="true"] strong { font-size: var(--text-body); font-weight: 600; min-height: min(2.6rem, 9.6cqi); display: flex; align-items: center; }
+.shift-waived { padding-block: var(--space-3) 0; border-top: 1px solid var(--line); }
+.shift-note { overflow-wrap: anywhere; }
+.proof-difference { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3) var(--space-3); border-radius: var(--radius-control); background: var(--warning-bg); color: var(--ink); text-align: start; }
+.time-card .proof-difference h3 { display: flex; align-items: center; gap: var(--space-1); margin: 0; font-size: var(--text-support); color: var(--warning); }
+.proof-difference dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2); margin: 0; }
+.proof-difference :is(dt, small) { font-size: var(--text-support); color: var(--ink); }
+.proof-difference dd { display: grid; margin: 0; }
+.time-card .proof-difference p { margin: 0; font-size: var(--text-support); color: var(--ink); }
+.proof-difference strong { font-size: var(--text-section); line-height: var(--leading-heading); font-variant-numeric: tabular-nums; }
+.proof-difference .secondary-button { width: 100%; justify-content: center; background: var(--surface); }
+.shift-proofs { border-top: 1px solid var(--line); }
+.shift-footer { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0 var(--space-3); border-top: 1px solid var(--line); }
+.shift-footer .shift-tolerance[open] { flex-basis: 100%; }
+.shift-footer .shift-tolerance summary { display: flex; align-items: center; gap: var(--space-1); }
+.shift-footer .text-button { min-height: var(--touch-target); padding-inline: var(--space-1); margin-inline-start: auto; }
+.journey-details h3 { margin-block: var(--space-3) var(--space-1); font-size: var(--text-support); color: var(--muted); }
 .time-shift .primary-button { margin-top: 0; }
-.time-shift .time-buttons .text-button { padding-inline: var(--space-1); }
 .jour-datebar .jour-date-today:disabled { opacity: 1; color: var(--muted); cursor: default; }
-.jour-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--space-2); }
-.jour-shortcuts button { min-height: var(--touch-target); padding: var(--space-1) var(--space-2); justify-content: start; text-align: start; }
-.jour-shortcuts button:first-child { background: var(--action); color: var(--on-action); }
-.jour-shortcuts button + button { background: var(--surface); border: 1px solid var(--line); }
+.jour-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--space-2); }
+.jour-shortcuts button { min-height: 3.5rem; padding: var(--space-2) var(--space-3); gap: var(--space-3); justify-content: start; text-align: start; background: var(--surface); border: 1px solid var(--line); }
+.jour-shortcuts button svg { flex: none; }
+.jour-shortcuts button span { display: grid; min-width: 0; }
+.jour-shortcuts button b { font-size: var(--text-support); }
+.jour-shortcuts button small { font-weight: 450; color: var(--muted); line-height: 1.3; }
+.jour-shortcuts button[data-primary="true"] { background: var(--action); border-color: var(--action); color: var(--on-action); }
+.jour-shortcuts button[data-primary="true"] small { color: inherit; }
 .jour-week [aria-current="date"] b { text-decoration: underline; text-underline-offset: .16em; }
 .week-progress { padding: var(--space-3); border-radius: var(--radius-control); background: var(--muted-surface); }
 .time-review-day { border-color: var(--line); }

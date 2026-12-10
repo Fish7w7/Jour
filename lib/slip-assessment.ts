@@ -15,6 +15,14 @@ export function receiptClues(text: string) {
   return { keywords, organization, side } as const;
 }
 
+type Assessment = ReturnType<typeof assessSlip>;
+
+// Whether `kept` still shows everything `other` could read. Used so a crop is only undone when it lost something.
+export function keepsContent(kept: Assessment, other: Assessment) {
+  const missing = (["date", "time", "nsr"] as const).some(key => other.values[key].length > 0 && !kept.values[key].length);
+  return !missing && !(other.anchored && !kept.anchored) && other.clues.keywords <= kept.clues.keywords + 1;
+}
+
 export function assessSlip(data: { text: string; confidence: number }) {
   const values = slipCandidates(data.text);
   const clues = receiptClues(data.text);

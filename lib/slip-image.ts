@@ -1,24 +1,48 @@
 import type { Quad, Region } from "./slip-crop.ts";
 
 export const ocrRoot = "/ocr-v1";
-export const ocrFiles = ["worker.min.js", "core.wasm.js", "eng.traineddata.gz"];
+const ocrCache = "jour-ocr-v1";
+const shared = ["worker.min.js", "eng.traineddata.gz"];
+const basicCore = "core.wasm.js", simdCore = "core-simd.wasm.js";
+// Smallest module using a SIMD instruction: it validates only where the faster engine can run.
+const simdProbe = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11];
+function preferredCore() {
+  return typeof WebAssembly === "object" && WebAssembly.validate(new Uint8Array(simdProbe)) ? simdCore : basicCore;
+}
+// Resolves to the engine file that is available offline.
 export async function prepareOCR() {
   if (!("caches" in window)) throw Error("Cache offline indisponível.");
-  const cache = await caches.open("jour-ocr-v1");
-  for (const file of ocrFiles) {
+  const cache = await caches.open(ocrCache);
+  const keep = async (file: string) => {
     const path = ocrRoot + "/" + file;
     if (!(await cache.match(path))) await cache.add(path);
+  };
+  for (const file of shared) await keep(file);
+  const core = preferredCore();
+  try {
+    await keep(core);
+  } catch (error) {
+    // Offline right after an update: the engine saved before still works.
+    if (core === basicCore || !(await cache.match(ocrRoot + "/" + basicCore))) throw error;
+    return basicCore;
   }
+  // The engine saved by an earlier version stays, so going back to that version still works offline.
+  return core;
+}
+export async function ocrCached() {
+  const has = async (file: string) => !!(await caches.match(ocrRoot + "/" + file, { cacheName: ocrCache }))?.ok;
+  const found = await Promise.all(shared.map(has));
+  return found.every(Boolean) && (await has(preferredCore()) || await has(basicCore));
 }
 export async function openOCR(progress: (value: number, status: string) => void) {
   const { createWorker, OEM } = await import("tesseract.js");
-  if ("caches" in window) await prepareOCR();
+  const core = "caches" in window ? await prepareOCR() : preferredCore();
   return new Promise<Awaited<ReturnType<typeof createWorker>>>((resolve, reject) => {
     void createWorker("eng", OEM.LSTM_ONLY, {
       cacheMethod: "none",
       workerBlobURL: false,
       workerPath: ocrRoot + "/worker.min.js",
-      corePath: ocrRoot + "/core.wasm.js",
+      corePath: ocrRoot + "/" + core,
       langPath: ocrRoot,
       logger: (m) => progress(Math.round((m.progress ?? 0) * 100), m.status),
       errorHandler: reject,
@@ -118,6 +142,16 @@ export function luminance(source: HTMLCanvasElement) {
   return gray;
 }
 
+// The weakest colour channel stays high on white or yellowed paper and drops on coloured backgrounds.
+export function whiteness(source: HTMLCanvasElement) {
+  const { width, height } = source;
+  const pixels = source.getContext("2d")!.getImageData(0, 0, width, height).data;
+  const values = new Uint8Array(width * height);
+  for (let i = 0; i < values.length; i++)
+    values[i] = Math.min(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]);
+  return values;
+}
+
 export function padSlip(source: HTMLCanvasElement) {
   const padding = Math.max(12, Math.round(Math.min(source.width, source.height) * 0.025));
   const canvas = document.createElement("canvas");
@@ -144,18 +178,23 @@ export function rectifySlip(source: HTMLCanvasElement, [a, b, c, d]: Quad) {
   const h = (dx1 * dy3 - dx3 * dy1) / determinant;
   const ax = b.x - a.x + g * b.x, bx = d.x - a.x + h * d.x;
   const ay = b.y - a.y + g * b.y, by = d.y - a.y + h * d.y;
-  const input = source.getContext("2d")!.getImageData(0, 0, source.width, source.height).data;
+  // Read only the part of the photo around the sheet to spare memory on phones.
+  const left = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x, d.x)) - 1);
+  const top = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y, d.y)) - 1);
+  const wide = Math.min(source.width, Math.ceil(Math.max(a.x, b.x, c.x, d.x)) + 2) - left;
+  const tall = Math.min(source.height, Math.ceil(Math.max(a.y, b.y, c.y, d.y)) + 2) - top;
+  const input = source.getContext("2d")!.getImageData(left, top, wide, tall).data;
   const ctx = out.getContext("2d", { willReadFrequently: true })!;
   const image = ctx.createImageData(out.width, out.height);
   for (let y = 0; y < out.height; y++) {
     const v = y / out.height;
     for (let x = 0; x < out.width; x++) {
       const u = x / out.width, scale = 1 + g * u + h * v;
-      const sx = (ax * u + bx * v + a.x) / scale, sy = (ay * u + by * v + a.y) / scale;
-      const ix = Math.max(0, Math.min(source.width - 2, Math.floor(sx)));
-      const iy = Math.max(0, Math.min(source.height - 2, Math.floor(sy)));
+      const sx = (ax * u + bx * v + a.x) / scale - left, sy = (ay * u + by * v + a.y) / scale - top;
+      const ix = Math.max(0, Math.min(wide - 2, Math.floor(sx)));
+      const iy = Math.max(0, Math.min(tall - 2, Math.floor(sy)));
       const fx = Math.max(0, Math.min(1, sx - ix)), fy = Math.max(0, Math.min(1, sy - iy));
-      const start = (iy * source.width + ix) * 4, next = start + source.width * 4;
+      const start = (iy * wide + ix) * 4, next = start + wide * 4;
       const target = (y * out.width + x) * 4;
       for (let k = 0; k < 3; k++)
         image.data[target + k] = (input[start + k] * (1 - fx) + input[start + k + 4] * fx) * (1 - fy) +

@@ -10,12 +10,13 @@ import { Sheet } from "./sheets";
 import { ReadingFields, useProofReader } from "./proof-reading";
 import { uniqueValue } from "../lib/slip-ocr";
 import { brDate, capitalize, isCivilDate, longDate, monday, monthLabel, saoPauloToday } from "../lib/dates";
-import { editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
+import { dateWarning, editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
 import { Photo, SlipAdjustment } from "./slip-adjustment";
 import { imageDefaults, processedImage, type SlipOptions } from "../lib/slip-image";
 import { readPhoto } from "../lib/storage";
 import { archive, download, photoName } from "../lib/time-files";
 import { discrepancy, changeDay, journey, practical, punctual, record, minutes } from "../lib/time-tracking";
+import { ProofDifferences } from "./proof-difference";
 import { emptyTracker, sides, type Side, type WriteTracker, type Receipt } from "../lib/time-model";
 import type { Preferences } from "../lib/schedule";
 
@@ -131,6 +132,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     time: (reading && uniqueValue(reading, "time")) || undefined,
     nsr: (reading && uniqueValue(reading, "nsr")) || undefined,
   };
+  // Fields the person changed. Reading the photo again keeps them.
+  const edited = useRef(new Set<"date" | "time" | "nsr" | "side">());
   const [personalTime, setPersonalTime] = useState("");
   const [decision, setDecision] = useState("archive"),
     [reason, setReason] = useState(""),
@@ -160,6 +163,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     };
   }, [file, scanGuard]);
   useEffect(() => {
+    edited.current.clear();
     setIndividualChoice("");
     setReview(false);
     setDate(hint?.date ?? "");
@@ -238,22 +242,32 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             duplicates(Object.values(t.receipts), hash, fields.date, fields.time, fields.nsr).length > 0,
         },
       }));
-      setDate(fields.date);
-      setTime(fields.time);
-      setNsr(fields.nsr);
-      const suggested = fields.date && fields.time ? result.side ?? suggestSide(fields.time, journey(fields.date, p)) : "";
-      setSide(suggested || (hint?.date === fields.date ? hint.side : ""));
+      const kept = edited.current;
+      const next = {
+        date: kept.has("date") ? date : fields.date,
+        time: kept.has("time") ? time : fields.time,
+        nsr: kept.has("nsr") ? nsr : fields.nsr,
+      };
+      setDate(next.date);
+      setTime(next.time);
+      setNsr(next.nsr);
+      const suggested = next.date && next.time ? result.side ?? suggestSide(next.time, journey(next.date, p)) : "";
+      const nextSide = kept.has("side") ? side : suggested || (hint?.date === next.date ? hint.side : "");
+      setSide(nextSide);
       setDecision(
-        fields.date && practical(fields.date, p.overrides) && suggested && !journey(fields.date, p)[suggested]
+        next.date && !dateWarning(next.date, today) && practical(next.date, p.overrides) && nextSide &&
+          !journey(next.date, p)[nextSide]
           ? "use"
           : "archive",
       );
       setMsg(
         result.multiple
           ? "Recorte um único documento para continuar."
-          : fields.date && fields.time
-            ? "Leitura concluída. Confira a foto e confirme os campos."
-            : "Leitura parcial. Ajuste a imagem ou complete os campos.",
+          : kept.size
+            ? "Nova leitura concluída. Os campos que você alterou foram mantidos."
+            : next.date && next.time
+              ? "Leitura concluída. Confira a foto e confirme os campos."
+              : "Leitura parcial. Ajuste a imagem ou complete os campos.",
       );
     } catch {
       setReview(true);
@@ -468,6 +482,9 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             )}
             {receipt.linked ? (
               <>
+                {practical(receipt.date, p.overrides) && (
+                  <ProofDifferences receipts={[receipt]} day={journey(receipt.date, p)} onOpen={(id) => onLibrary(undefined, id)} />
+                )}
                 <dl className="time-facts">
                   {(["entry", "exit"] as const).map((k) => (
                     <div key={k}>
@@ -673,10 +690,10 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             <ReadingFields
               reading={reading}
               values={{ date, time, nsr }}
-              onChange={(k, v) => ({ date: setDate, time: setTime, nsr: setNsr })[k](v)}
+              onChange={(k, v) => { edited.current.add(k); ({ date: setDate, time: setTime, nsr: setNsr })[k](v); }}
               typeField={<label>
                 Tipo
-                <select value={side} onChange={(e) => setSide(e.target.value as Side | "")}>
+                <select value={side} onChange={(e) => { edited.current.add("side"); setSide(e.target.value as Side | ""); }}>
                   <option value="">Escolher</option>
                   <option value="entry">Entrada</option>
                   <option value="exit">Saída</option>
@@ -838,6 +855,7 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
   const [reviewing, setReviewing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [photo, setPhoto] = useState<Blob>();
+  const edited = useRef(new Set<"date" | "time" | "nsr">());
   const [manualOptions, setManualOptions] = useState<SlipOptions>();
   const gray = p.tracking?.config.grayscale ?? true;
   async function reread(forceAuto = false) {
@@ -853,11 +871,11 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
       if (!result) return;
       if (!manual) setManualOptions(undefined);
       setReviewing(true);
-      setValues({
-        date: result.values.date.length ? uniqueValue(result, "date") : r.date,
-        time: result.values.time.length ? uniqueValue(result, "time") : (r.time ?? ""),
-        nsr: result.values.nsr.length ? uniqueValue(result, "nsr") : (r.nsr ?? ""),
-      });
+      setValues((typed) => ({
+        date: edited.current.has("date") ? typed.date : result.values.date.length ? uniqueValue(result, "date") : r.date,
+        time: edited.current.has("time") ? typed.time : result.values.time.length ? uniqueValue(result, "time") : (r.time ?? ""),
+        nsr: edited.current.has("nsr") ? typed.nsr : result.values.nsr.length ? uniqueValue(result, "nsr") : (r.nsr ?? ""),
+      }));
     } catch {
       message("Não foi possível reler a fotografia. Os dados salvos continuam disponíveis para edição.");
     } finally {
@@ -944,7 +962,7 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
           values={values}
           reading={reader.reading}
           previous={reviewing ? previous : undefined}
-          onChange={(k, v) => setValues((prev) => ({ ...prev, [k]: v }))}
+          onChange={(k, v) => { edited.current.add(k); setValues((prev) => ({ ...prev, [k]: v })); }}
           typeField={<label>
             Tipo de registro
             <select name="side" defaultValue={r.side ?? ""}>
@@ -963,6 +981,7 @@ function ReceiptEditor({ r, p, write, available }: { r: Receipt; p: Preferences;
               reader.clear();
               setManualOptions(undefined);
               setPhoto(undefined);
+              edited.current.clear();
               setValues(previous);
               message("");
             }}
@@ -1305,7 +1324,7 @@ export function ReceiptLibrary({
               <StoredPhoto key={r.id} r={r} write={write} onAvailable={setAvailable} />
               <ReceiptEditor key={JSON.stringify(r)} r={r} p={p} write={write} available={available} />
               <Button variant="text" onClick={() => onDay(r.date)}>Abrir jornada</Button>
-              <details open={!r.linked || undefined}>
+              <details open={!r.linked || discrepancy(r, journey(r.date, p)) === "Horários divergentes" || undefined}>
                 <DisclosureTitle>Associação e divergências</DisclosureTitle>
                 <p>
                   {p.tracking?.days[r.date]?.attachment === r.id
@@ -1330,7 +1349,7 @@ export function ReceiptLibrary({
                           </dd>
                         </div>
                         <div>
-                          <dt>Registro pessoal</dt>
+                          <dt>Registro pessoal{mark ? " · " + mark.source : ""}</dt>
                           <dd>
                             {mark?.time ?? "Ausente"} · {punctual(r.side, mark, j)}
                           </dd>

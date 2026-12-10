@@ -44,7 +44,10 @@ export function SlipAdjustment({ file, gray, adjustment, manual, onManual, onAut
   const [preview, setPreview] = useState<{ file: Blob; options: SlipOptions; blob?: Blob }>();
   const [draft, setDraft] = useState<Crop>();
   const start = useRef<ReturnType<typeof position> | null>(null);
-  const options = manual ?? adjustment?.options ?? { ...imageDefaults, gray };
+  const applied = manual ?? adjustment?.options ?? { ...imageDefaults, gray };
+  // When an outline was found but not applied, the manual tools start from it.
+  const suggestion = manual ? undefined : adjustment?.suggestion;
+  const options = suggestion ? { ...applied, ...suggestion } : applied;
   const box = draft ?? options;
   const recognizedPreview = !manual || adjustment?.options === manual ? adjustment?.preview : undefined;
   const manualPreview = preview?.file === file && preview.options === manual ? preview : undefined;
@@ -77,7 +80,7 @@ export function SlipAdjustment({ file, gray, adjustment, manual, onManual, onAut
         </div> : <small>Foto original</small>}
         {adjustment?.automatic && !manual && <small>
           {adjustment.crop === "papel" ? "Recorte pelo contorno do papel" : adjustment.crop === "texto"
-            ? "Recorte pela região de texto" : "Enquadramento original mantido"}
+            ? "Recorte pela região de texto" : "Sem enquadramento seguro. Foto mantida inteira."}
           {adjustment.options.rotation ? ` · Rotação de ${adjustment.options.rotation}°` : ""}
           {adjustment.rectified ? " · Perspectiva corrigida" : ""}
         </small>}
@@ -90,7 +93,12 @@ export function SlipAdjustment({ file, gray, adjustment, manual, onManual, onAut
     </div>
     <details className="slip-manual-tools">
       <DisclosureTitle>Ajustar manualmente</DisclosureTitle>
-      <p>Arraste sobre a foto para selecionar a área do comprovante ou ajuste as margens.</p>
+      <p>{suggestion
+        ? "A área marcada é uma sugestão. Confira se o comprovante está inteiro dentro dela."
+        : "Arraste sobre a foto para selecionar a área do comprovante ou ajuste as margens."}</p>
+      {suggestion && <button type="button" className="secondary-button" disabled={disabled} onClick={() => onManual(options)}>
+        Usar área sugerida
+      </button>}
       <div className="crop-original"
         onPointerDown={event => {
           if (disabled || !event.isPrimary) return;

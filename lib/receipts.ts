@@ -1,4 +1,4 @@
-import { brDate, isCivilDate, monday } from "./dates.ts";
+import { brDate, difference, isCivilDate, monday } from "./dates.ts";
 import { changeDay, minutes } from "./time-tracking.ts";
 import type { Journey, Receipt, Side, Tracker } from "./time-model.ts";
 
@@ -89,6 +89,12 @@ export function parseSlip(text: string) {
   const values = slipCandidates(text);
   const unique = (candidates: string[]) => (candidates.length === 1 ? candidates[0] : "");
   return { date: unique(values.date), time: unique(values.time), nsr: unique(values.nsr) };
+}
+// A receipt is rarely from the future or more than a year old; such a date is usually a misread digit.
+export function dateWarning(date: string, today: string) {
+  if (!isCivilDate(date)) return "";
+  if (date > today) return "Data no futuro. Confira o dia e o ano na foto.";
+  return difference(date, today) > 366 ? "Data de mais de um ano atrás. Confira o ano na foto." : "";
 }
 export function suggestSide(time: string, j: Journey): Side | "" {
   if (!time) return "";

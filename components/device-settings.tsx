@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ocrFiles, ocrRoot } from "../lib/slip-image";
+import { ocrCached } from "../lib/slip-image";
 import type { usePwa } from "../lib/use-pwa";
 import type { usePush } from "../lib/use-push";
 import { InstallGuide } from "./install-guide";
@@ -65,8 +65,8 @@ function useOcrCache() {
     let active = true;
     async function refresh() {
       try {
-        const matches = await Promise.all(ocrFiles.map(file => caches.match(`${ocrRoot}/${file}`, { cacheName: "jour-ocr-v1" })));
-        if (active) setState(matches.every(response => response?.ok) ? "ready" : "missing");
+        const ready = await ocrCached();
+        if (active) setState(ready ? "ready" : "missing");
       } catch { if (active) setState("unavailable"); }
     }
     void refresh();

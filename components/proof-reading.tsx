@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Worker } from "tesseract.js";
-import { brDate } from "../lib/dates";
+import { brDate, saoPauloToday } from "../lib/dates";
+import { dateWarning } from "../lib/receipts";
 import { openOCR, type SlipOptions } from "../lib/slip-image";
 import { readThermal, uniqueValue, fieldTitles, type Field, type ProofReading } from "../lib/slip-ocr";
 import { DisclosureTitle } from "./disclosure-title";
@@ -10,6 +11,8 @@ export function useProofReader() {
   const opening = useRef<Promise<Worker> | undefined>(undefined);
   const active = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(true);
+  // Only the latest automatic reading is kept, so no extra photo or canvas stays in memory.
+  const previous = useRef<{ file: Blob; key: string; reading: ProofReading } | undefined>(undefined);
   const [reading, setReading] = useState<ProofReading>(),
     [busy, setBusy] = useState(false),
     [stage, setStage] = useState(""),
@@ -34,6 +37,13 @@ export function useProofReader() {
   }, []);
   async function run(file: Blob, opts: SlipOptions, automatic = true) {
     if (active.current || !mounted.current) return;
+    const key = JSON.stringify(opts);
+    if (automatic && previous.current?.file === file && previous.current.key === key) {
+      // A fresh object, so the screen reacts exactly as it does to a new reading.
+      const again = { ...previous.current.reading, adjustment: { ...previous.current.reading.adjustment } };
+      setReading(again);
+      return again;
+    }
     const controller = new AbortController();
     active.current = controller;
     const check = () => {
@@ -58,7 +68,17 @@ export function useProofReader() {
         await opening.current;
       }
       check();
-      return readThermal(engine.current!, file, opts, automatic, check, (s) => {
+      // Calls to a terminated engine never settle. Failing them lets the reading release its canvases.
+      const stopped = new Promise<never>((_, reject) =>
+        controller.signal.addEventListener("abort", () => reject(new DOMException("Cancelado", "AbortError")), { once: true }),
+      );
+      stopped.catch(() => {});
+      const current = engine.current!;
+      const guarded = {
+        recognize: (...args: Parameters<Worker["recognize"]>) => Promise.race([current.recognize(...args), stopped]),
+        setParameters: (...args: Parameters<Worker["setParameters"]>) => Promise.race([current.setParameters(...args), stopped]),
+      } as unknown as Worker;
+      return readThermal(guarded, file, opts, automatic, check, (s) => {
         check();
         setStage(s);
         setPercent(0);
@@ -71,6 +91,7 @@ export function useProofReader() {
     try {
       const next = await Promise.race([recognize(), aborted]);
       if (!next || controller.signal.aborted) return;
+      if (automatic) previous.current = { file, key, reading: next };
       setReading(next);
       return next;
     } catch (e) {
@@ -86,7 +107,11 @@ export function useProofReader() {
       }
     }
   }
-  return { reading, clear: () => setReading(undefined), run, busy, stage, percent, cancel };
+  function clear() {
+    previous.current = undefined;
+    setReading(undefined);
+  }
+  return { reading, clear, run, busy, stage, percent, cancel };
 }
 function Evidence({ image, label }: { image: Blob; label: string }) {
   const [url, setUrl] = useState("");
@@ -155,6 +180,7 @@ export function ReadingFields({
           />
         </label>
         {reading && state !== "Reconhecido" && <small id={`${fieldId}-${key}`} className="ocr-field-status" data-warning={choices.length > 1 || reading.uncertain[key] || undefined}>{state}</small>}
+        {key === "date" && dateWarning(value, saoPauloToday()) && <small className="ocr-field-status" data-warning role="status">{dateWarning(value, saoPauloToday())}</small>}
         {previous && <p>Salvo · {display(key, previous[key]) || "Não informado"}</p>}
         {choices.length > 1 ? (
           <div className="ocr-conflict" role="group" aria-label={`Alternativas de ${fieldTitles[key]}`}>
@@ -176,6 +202,10 @@ export function ReadingFields({
       </div>
     );
   }
+  // Conflicting date or time readings need the full width.
+  const conflict = (["date", "time"] as const).some(
+    (key) => new Set(reading?.values[key].map((r) => r.value)).size > 1,
+  );
   return (
     <div className="ocr-review">
       {reading?.multiple && (
@@ -183,7 +213,7 @@ export function ReadingFields({
           Mais de um comprovante na imagem. Recorte apenas um documento e repita a leitura.
         </p>
       )}
-      <div className="ocr-priority">
+      <div className="ocr-priority" data-conflict={conflict || undefined}>
         {field("date")}
         {field("time")}
         {typeField && <div className="ocr-field" data-field="type">{typeField}</div>}

@@ -212,7 +212,7 @@ try {
       assert.equal(await label("Horário confirmado").inputValue(), spec.time);
     }
     if (!baseline && spec.id === "sem-contorno") {
-      await page.getByText("Enquadramento original mantido", { exact: true }).waitFor();
+      await page.getByText("Sem enquadramento seguro. Foto mantida inteira.", { exact: true }).waitFor();
       await page.getByText(/Leitura incerta/).waitFor();
     }
     if (!baseline && spec.id==="estreito"){

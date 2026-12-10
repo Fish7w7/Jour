@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assessSlip } from "../lib/slip-assessment.ts";
-import { paperRegion, photoRegion, textRegion } from "../lib/slip-crop.ts";
+import { dateWarning } from "../lib/receipts.ts";
+import { assessSlip, keepsContent } from "../lib/slip-assessment.ts";
+import { frameable, scene, scenes, sheet } from "./fixtures/receipt-scene.mjs";
+import { paperRegion, photoRegion, textAxis, textRegion } from "../lib/slip-crop.ts";
 
 test("detecta o papel com margem e identifica um contorno em perspectiva", () => {
   const width = 240, height = 180;
@@ -52,4 +54,73 @@ test("prioriza dados válidos do ponto e conserva as leituras divergentes", () =
   const conflict = assessSlip({ text: receipt + "\nHorário: 17:06", confidence: 88 });
   assert.deepEqual(conflict.values.time, ["17:08", "17:06"]);
   assert.equal(conflict.complete, false);
+});
+
+const plane = ({ width, height, rgba }, pick) => Uint8Array.from({ length: width * height }, (_, i) =>
+  Math.round(pick(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])));
+const detect = photo => paperRegion(
+  [plane(photo, (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b), plane(photo, Math.min)], photo.width, photo.height);
+// Whether every corner of the sheet stays inside the crop.
+const whole = (box, corners) => corners.every(p => p.x >= box.x0 && p.x <= box.x1 && p.y >= box.y0 && p.y <= box.y1);
+
+test("enquadra o papel inteiro nas fotografias em que ele é distinguível", async t => {
+  for (const [name, make] of Object.entries(scenes)) {
+    if (!frameable[name]) continue;
+    await t.test(name, () => {
+      const photo = make(), paper = detect(photo);
+      assert.ok(paper?.sure, "não enquadrou");
+      assert.ok(whole(paper.box, photo.sheets[0].corners), "cortou o papel");
+      const share = (paper.box.x1 - paper.box.x0) * (paper.box.y1 - paper.box.y0) / (photo.width * photo.height);
+      assert.ok(share < 0.55, "sobrou fundo demais");
+    });
+  }
+});
+
+test("não aplica recorte em fotografias ambíguas ou sem comprovante", async t => {
+  for (const [name, make] of Object.entries(scenes)) {
+    if (frameable[name]) continue;
+    await t.test(name, () => assert.ok(!detect(make())?.sure));
+  }
+});
+
+test("uma sombra forte vira sugestão em vez de cortar parte do papel", () => {
+  const photo = scene({
+    background: [123, 123, 123], sheets: [sheet({ x: 186, y: 229, w: 139, h: 358, angle: 1, color: [220, 218, 205] })],
+    shadow: { dx: 0.1, dy: 1, at: 0.45, slope: 1.2, depth: 0.55 },
+  });
+  const paper = detect(photo);
+  assert.ok(!paper?.sure || whole(paper.box, photo.sheets[0].corners.map(p => ({ x: p.x, y: Math.min(p.y, photo.height - 1) }))));
+});
+
+test("só desfaz o recorte quando a foto inteira lê algo que ele perdeu", () => {
+  const full = ["COMPROVANTE DE REGISTRO DE PONTO", "EMPRESA: Hospital Fictício", "PIS: 0000000 03/12/2026 17:08", "NSR: 000087"];
+  const text = lines => lines.join(String.fromCharCode(10));
+  const weak = assessSlip({ text: text(full), confidence: 41 }), strong = assessSlip({ text: text(full), confidence: 90 });
+  assert.ok(keepsContent(weak, strong), "confiança baixa não basta para rejeitar o recorte");
+  const cut = assessSlip({ text: text(full.slice(1, 3)), confidence: 95 });
+  assert.equal(keepsContent(cut, weak), false, "perdeu o NSR");
+  const nothing = assessSlip({ text: "", confidence: 0 });
+  assert.ok(keepsContent(nothing, nothing));
+  assert.equal(keepsContent(nothing, strong), false);
+});
+
+test("sinaliza datas implausíveis sem substituí-las", () => {
+  assert.match(dateWarning("2028-12-03", "2026-12-09"), /futuro/);
+  assert.match(dateWarning("2020-12-03", "2026-12-09"), /um ano/);
+  assert.equal(dateWarning("2026-12-03", "2026-12-09"), "");
+  assert.equal(dateWarning("", "2026-12-09"), "");
+});
+
+test("estima a direção das linhas impressas para ler primeiro a orientação provável", () => {
+  for (const [name, expected] of [["centralizado", "horizontal"], ["deslocado", "horizontal"], ["deitado", "vertical"]]) {
+    const photo = scenes[name](), gray = plane(photo, (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b);
+    const xs = photo.sheets[0].corners.map(p => p.x), ys = photo.sheets[0].corners.map(p => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    const width = Math.min(photo.width, Math.ceil(Math.max(...xs))) - x0;
+    const height = Math.min(photo.height, Math.ceil(Math.max(...ys))) - y0;
+    const cut = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++)
+      cut.set(gray.subarray((y + y0) * photo.width + x0, (y + y0) * photo.width + x0 + width), y * width);
+    assert.equal(textAxis(cut, width, height), expected, name);
+  }
 });

@@ -1,6 +1,8 @@
 import type { Worker, Line, Word } from "tesseract.js";
+import { saoPauloToday } from "./dates";
 import {
   clockCandidate,
+  dateWarning,
   parseSlip,
   multipleSlips,
   serialCandidate,
@@ -29,7 +31,10 @@ export type ProofReading = {
   inconsistent: boolean;
   organization?: string;
   side?: "entry" | "exit";
-  adjustment: { preview: Blob; options: SlipOptions; crop?: "papel" | "texto"; rectified: boolean; automatic: boolean };
+  adjustment: {
+    preview: Blob; options: SlipOptions; crop?: "papel" | "texto"; rectified: boolean; automatic: boolean;
+    suggestion?: Pick<SlipOptions, "left" | "top" | "right" | "bottom">;
+  };
 };
 export function uniqueValue(reading: ProofReading, key: Field) {
   const distinct = [...new Set(reading.values[key].map((r) => r.value))];
@@ -71,7 +76,7 @@ export async function readThermal(
       side: assessment.complete && !assessment.multiple ? assessment.clues.side : undefined,
       adjustment: {
         preview: await slipPreview(prepared), options: selected.options, crop: selected.crop,
-        rectified: selected.rectified, automatic,
+        rectified: selected.rectified, automatic, suggestion: selected.suggestion,
       },
     };
     check();
@@ -86,7 +91,10 @@ export async function readThermal(
     for (const key of keys) add(key, all[key], "Leitura geral");
     for (const alternative of selected.alternatives) {
       const agrees = (key: Field) => all[key].some(value => alternative.values[key].includes(value));
-      if (agrees("time")) add("date", alternative.values.date, "Leitura alternativa");
+      // A second date for the same punch is surfaced even from a weaker pass: 2026 and 2028 look alike on
+      // faded paper, and the person has to choose. Other fields need a confident pass.
+      if (agrees("time") || agrees("nsr")) add("date", alternative.values.date, "Leitura alternativa");
+      if (alternative.confidence < 72) continue;
       if (agrees("date")) add("time", alternative.values.time, "Leitura alternativa");
       if (agrees("date") && agrees("time")) add("nsr", alternative.values.nsr, "Leitura alternativa");
     }
@@ -157,16 +165,22 @@ export async function readThermal(
               ? Math.min(...serialWords.map((w) => w.confidence))
               : undefined;
       const uncertain = wordScore !== undefined && wordScore < 80;
-      reading.uncertain[key] =
-        uncertain || contrasted || (key === "time" && !!stampTime && !stampTime.text.includes(":"));
       const value = uniqueValue(reading, key);
+      // An implausible date is read again and stays flagged; it is never replaced by another date.
+      const implausible = key === "date" && !!dateWarning(value, saoPauloToday());
+      reading.uncertain[key] =
+        uncertain || contrasted || implausible || (key === "time" && !!stampTime && !stampTime.text.includes(":"));
+      // 6 and 8 are easily confused on thermal paper. The time is always read twice; the date too when a
+      // single pass produced it. These excerpts are tiny and cost a fraction of a full reading.
+      const doubtful = /[68]/.test(value) && (key === "time" || key === "date" && selected.alone);
+      const secondLook = key === "date" && doubtful && !reading.uncertain[key];
       if (
-        retries >= 2 ||
+        (retries >= 2 && !secondLook) ||
         all[key].length > 1 ||
-        (value && !reading.uncertain[key] && !(key === "time" && /[68]/.test(value)))
+        (value && !reading.uncertain[key] && !doubtful)
       )
         continue;
-      retries++;
+      if (!secondLook) retries++;
       stage("Conferindo " + fieldTitles[key].toLowerCase());
       check();
       const numeric = !!targets[key];
@@ -192,7 +206,9 @@ export async function readThermal(
       add(key, [additional], "Leitura do trecho");
       region.processed = await canvasBlob(crop);
     }
-    if (retries < 2 && (!stamp || !serial) && keys.some((k) => !reading.values[k].length)) {
+    // A receipt without an NSR label has nothing more to find; only a missing date, time or announced NSR does.
+    const missing = !reading.values.date.length || !reading.values.time.length || !!serial && !reading.values.nsr.length;
+    if (retries < 2 && (!stamp || !serial) && missing) {
       stage("Conferindo o enquadramento");
       check();
       await worker.setParameters({ ...recognitionDefaults, tessedit_pageseg_mode: PSM.SPARSE_TEXT });

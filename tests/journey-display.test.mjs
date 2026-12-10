@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { journeyLabel } from "../lib/journey-display.ts";
+import { divergences, journeyLabel } from "../lib/journey-display.ts";
 import { status } from "../lib/time-tracking.ts";
 import { normalShift } from "../lib/time-model.ts";
 
@@ -26,4 +26,30 @@ test("datas consultadas, dispensa e início do acompanhamento mantêm estados pr
   assert.equal(label({ date:"2026-12-02",startDate:today }), "Anterior ao acompanhamento");
   assert.equal(label({ active:false }), "Registro dispensado");
   assert.equal(label({ day:{...day,occurrence:"Dispensa informada"} }), "Dispensa informada");
+});
+
+const proof = { id:"a", date:today, side:"entry", time:"13:02", linked:true, checked:true };
+const recorded = { ...day, entry:{time:"13:09",source:"Manual"} };
+
+test("a divergência mostra os dois horários, a origem e a tolerância de cada um", () => {
+  assert.deepEqual(divergences([proof], recorded), [{ id:"a", side:"entry", time:"13:02", mark:recorded.entry, gap:7,
+    markStatus:"Entrada atrasada", timeStatus:"Dentro da tolerância" }]);
+  assert.equal(recorded.entry.time, "13:09");
+  assert.equal(proof.time, "13:02");
+});
+
+test("comprovante igual, sem vínculo ou com diferença já aceita não pede conferência", () => {
+  assert.deepEqual(divergences([{ ...proof, time:"13:09" }], recorded), []);
+  assert.deepEqual(divergences([{ ...proof, linked:false }], recorded), []);
+  assert.deepEqual(divergences([{ ...proof, time:undefined }], recorded), []);
+  const resolution = { choice:"accepted", personal:"13:09", proof:"13:02" };
+  assert.deepEqual(divergences([{ ...proof, resolution }], recorded), []);
+  assert.equal(divergences([{ ...proof, resolution }], { ...recorded, entry:{time:"13:10",source:"Manual"} }).length, 1);
+});
+
+test("comprovante vinculado sem registro pessoal não inventa horário nem diferença", () => {
+  const [found] = divergences([proof], day);
+  assert.equal(found.mark, undefined);
+  assert.equal(found.gap, undefined);
+  assert.equal(day.entry, undefined);
 });
