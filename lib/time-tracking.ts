@@ -1,5 +1,5 @@
 import { agendaDay, schedule, scheduleByDate, type Preferences } from "./schedule.ts";
-import { monday, week } from "./dates.ts";
+import { monday, saoPauloToday, week } from "./dates.ts";
 import {
   emptyTracker,
   sides,
@@ -53,13 +53,15 @@ export function punctual(side: Side, m: Mark | undefined, j: Journey) {
   if (side === "entry") return delta < 0 ? "Entrada antecipada" : "Entrada atrasada";
   return delta < 0 ? "Saída antecipada" : "Saída tardia";
 }
+export const isWaived = (j: Journey) =>
+  ["Falta informada", "Falta justificada", "Dispensa informada"].includes(j.occurrence ?? "");
 export function status(date: string, j: Journey, today: string, now: string, startDate?: string) {
   const a = j.entry?.time,
     b = j.exit?.time;
   const due = (at: string, tolerance: number) =>
     (!startDate || date >= startDate || !!a || !!b) &&
     (date < today || (date === today && minutes(now) > minutes(at) + tolerance));
-  const waived = ["Falta informada", "Falta justificada", "Dispensa informada"].includes(j.occurrence ?? "");
+  const waived = isWaived(j);
   const problems: string[] = [];
   if (!waived && !a && due(j.shift.start, j.shift.early)) problems.push("Entrada pendente");
   if (!waived && !b && due(j.shift.end, j.shift.late)) problems.push("Saída pendente");
@@ -88,21 +90,86 @@ export function elapsedPractice(date: string, day: Journey, today: string, now: 
     (minutes(now) > minutes(day.shift.end) + day.shift.late || status(date, day, today, now).complete)));
 }
 
-export function changeDay(t: Tracker, date: string, j: Journey, action: string, reason = "") {
+export const reopenedAction = "Conferência semanal reaberta";
+// A week confirmation never survives a change. When it was given stays in the history of a day of that week.
+export function reopenWeek(t: Tracker, date: string): Tracker {
+  const key = monday(date),
+    confirmed = t.reviews[key];
+  if (!confirmed) return t;
   const reviews = { ...t.reviews };
-  delete reviews[monday(date)];
+  delete reviews[key];
+  const target = t.days[date] ? date : week(date).filter((d) => t.days[d]).at(-1);
+  if (!target) return { ...t, reviews };
+  const day = t.days[target];
+  const entry = {
+    at: new Date().toISOString(),
+    action: reopenedAction,
+    reason: "Semana conferida em " + new Date(confirmed).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }),
+  };
+  return { ...t, reviews, days: { ...t.days, [target]: { ...day, history: [...day.history, entry] } } };
+}
+export function changeDay(t: Tracker, date: string, j: Journey, action: string, reason = "") {
+  const next = reopenWeek({ ...t, days: { ...t.days, [date]: j } }, date);
+  const day = next.days[date];
   return {
-    ...t,
-    reviews,
+    ...next,
     days: {
-      ...t.days,
+      ...next.days,
       [date]: {
-        ...j,
+        ...day,
         checked: undefined,
-        history: [...j.history, { at: new Date().toISOString(), action, reason }],
+        history: [...day.history, { at: new Date().toISOString(), action, reason }],
       },
     },
   };
+}
+
+// The quick button records the moment of the tap, so it only exists while that moment can be the punch:
+// within the tolerance of the scheduled time, both ends included. Manual entries and receipts have no such limit.
+export function punchWindow(side: Side, shift: Journey["shift"]) {
+  const at = minutes(side === "entry" ? shift.start : shift.end),
+    tolerance = side === "entry" ? shift.early : shift.late;
+  return { at, from: Math.max(0, at - tolerance), until: Math.min(1439, at + tolerance) };
+}
+export type QuickPunch = {
+  /** open: record now. waiting: a window still opens today. closed: every window left has passed. */
+  state: "open" | "waiting" | "closed" | "done" | "unavailable";
+  /** The punch to record now, or the next one to open. */
+  side?: Side;
+  from?: string;
+  until?: string;
+  /** Punches without a record whose window is over. */
+  missed: Side[];
+};
+export function quickPunch(p: Preferences, date: string, today: string, now: string): QuickPunch {
+  const t = p.tracking;
+  const unavailable: QuickPunch = { state: "unavailable", missed: [] };
+  if (!t?.config.enabled || date !== today || !practical(date, p.overrides)) return unavailable;
+  if (t.config.startDate && date < t.config.startDate && !t.days[date]) return unavailable;
+  const j = journey(date, p);
+  if (isWaived(j)) return unavailable;
+  const open = (["entry", "exit"] as const)
+    .filter((side) => !j[side])
+    .map((side) => ({ side, ...punchWindow(side, j.shift) }));
+  if (!open.length) return { state: "done", missed: [] };
+  const n = minutes(now);
+  const missed = open.filter((w) => n > w.until).map((w) => w.side);
+  // Entry and exit are independent: a forgotten entry does not stand in the way of the exit.
+  const current = open
+    .filter((w) => n >= w.from && n <= w.until)
+    .sort((a, b) => Math.abs(n - a.at) - Math.abs(n - b.at))[0];
+  const next = current ?? open.filter((w) => n < w.from).sort((a, b) => a.from - b.from)[0];
+  if (!next) return { state: "closed", missed };
+  return { state: current ? "open" : "waiting", side: next.side, from: clock(next.from), until: clock(next.until), missed };
+}
+// Runs inside the write transaction, so it judges the records as they are at that instant, not as drawn on screen.
+export function quickRecord(t: Tracker, p: Preferences, side: Side, instant: Date, location?: Geo) {
+  const date = saoPauloToday(instant),
+    time = timeNow(instant);
+  const punch = quickPunch({ ...p, tracking: t }, date, date, time);
+  if (punch.state !== "open" || punch.side !== side)
+    throw Error("O registro rápido de " + sides[side].toLowerCase() + " não está disponível agora. Use o registro manual ou o comprovante.");
+  return record(t, p, date, side, { time, source: "Rápido", location }, undefined);
 }
 export function record(
   t: Tracker,

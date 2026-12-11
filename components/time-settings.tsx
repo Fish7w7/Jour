@@ -4,6 +4,7 @@ import { brDate, saoPauloToday } from "../lib/dates";
 import { schedule } from "../lib/schedule";
 import { changedSettings, mergeSettings } from "../lib/settings-persistence";
 import { prepareOCR } from "../lib/slip-image";
+import { clearScanQueue } from "../lib/storage";
 import { emptyTracker, reminderNames, shiftSchema, type TimeConfig, type Shift, type Tracker, type WriteTracker } from "../lib/time-model";
 import { locate, stripLocations } from "../lib/time-tracking";
 import { DisclosureTitle } from "./disclosure-title";
@@ -152,13 +153,27 @@ export function TimeSettings({ t, write, pending, beforeDisable }: { beforeDisab
       </details>
       <details className="settings-card settings-block settings-disclosure">
         <DisclosureTitle id="tracking-reminders">Lembretes de ponto</DisclosureTitle>
-        <p>O servidor recebe horários, opções de aviso e datas de conferência. Ao desativar, o plano anterior pode continuar ativo até sincronizar.</p>
+        <p>O servidor recebe horários, opções de aviso e datas de conferência e de dispensa. Ao desativar, o plano anterior pode continuar ativo até sincronizar.</p>
         <SettingsLink id="tracking-push-link" to="notification-device">Ver estado das notificações</SettingsLink>
         <div className="settings-option-group">{(Object.keys(reminderNames) as (keyof typeof reminderNames)[]).map(key =>
           <SwitchRow key={key} name={key} icon="bell" checked={config.rules.flags.includes(key)}
             onChange={enabled => patch({ rules: { ...config.rules, flags: enabled ? [...config.rules.flags, key] : config.rules.flags.filter(flag => flag !== key) } })}>
             {reminderNames[key]}
           </SwitchRow>)}</div>
+        {config.rules.flags.includes("weekly") && <>
+          <p>O aviso de conferência semanal chega no seu último dia de prática de cada semana, se ela ainda não foi conferida. Precisa das notificações ativadas neste aparelho.</p>
+          <label>Quando avisar da conferência semanal
+            <select value={config.rules.weekly && "after" in config.rules.weekly ? "after" : "time"}
+              onChange={event => patch({ rules: { ...config.rules, weekly: event.target.value === "after" ? { after: 30 } : { time: config.rules.review } } })}>
+              <option value="time">Em um horário fixo</option>
+              <option value="after">Depois do fim da última jornada</option>
+            </select></label>
+          {config.rules.weekly && "after" in config.rules.weekly
+            ? <label>Minutos depois da saída prevista<input type="number" min="0" max="600" required value={config.rules.weekly.after}
+                onChange={event => patch({ rules: { ...config.rules, weekly: { after: Number(event.target.value) } } })} /></label>
+            : <label>Horário do aviso semanal<input type="time" required value={config.rules.weekly?.time ?? config.rules.review}
+                onChange={event => patch({ rules: { ...config.rules, weekly: { time: event.target.value } } })} /></label>}
+        </>}
         <label>Antecedência (min)<input type="number" min="1" max="120" value={config.rules.before}
           onChange={event => patch({ rules: { ...config.rules, before: Number(event.target.value) } })} /></label>
         <label>Horário de conferência<input type="time" required value={config.rules.review}
@@ -233,6 +248,8 @@ export function TimeSettings({ t, write, pending, beforeDisable }: { beforeDisab
         <p>Apagar dados de ponto remove registros, fotos, conferências e ajustes do módulo deste dispositivo.</p>
         <Button variant="text" destructive disabled={dirty} onClick={() => {
           if (confirm("Apagar todos os registros, fotos, conferências e ajustes de ponto deste dispositivo?") && beforeDisable()) {
+            // Photos still waiting in a digitisation queue are part of what is erased.
+            void clearScanQueue().catch(() => {});
             void save(() => structuredClone(emptyTracker), "Dados de ponto apagados.");
           }
         }}>Apagar dados de ponto</Button>

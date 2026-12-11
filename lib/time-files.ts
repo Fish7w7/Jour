@@ -3,6 +3,7 @@ import { currentImage } from "./receipt-storage.ts";
 import { exportBackup, readBackup } from "./backup.ts";
 import { readPhoto } from "./storage.ts";
 import { fingerprint } from "./receipts.ts";
+import { reopenWeek } from "./time-tracking.ts";
 import type { Preferences } from "./schedule.ts";
 import { trackerSchema, type Receipt } from "./time-model.ts";
 
@@ -130,21 +131,23 @@ export function mergeBackup(current: Preferences, incoming: Preferences, missing
     personalEvents: byId(current.personalEvents ?? [], incoming.personalEvents ?? []),
   };
   if (tracking && other && local) {
+    // Dates whose week gains or contradicts data, so its confirmation has to be redone.
+    const changed: string[] = [];
     for (const [d, j] of Object.entries(other.days)) {
-      if (local.days[d] && JSON.stringify(local.days[d]) !== JSON.stringify(j))
-        delete tracking.reviews[monday(d)];
-      if (!local.days[d] && local.reviews[monday(d)]) delete tracking.reviews[monday(d)];
+      if (local.days[d] && JSON.stringify(local.days[d]) !== JSON.stringify(j)) changed.push(d);
+      if (!local.days[d] && local.reviews[monday(d)]) changed.push(d);
     }
     for (const [id, r] of Object.entries(other.receipts)) {
       const existing = local.receipts[id];
       if (existing && r.photo && canRecover(existing, r, missing.has(id)))
         tracking.receipts[id] = { ...existing, photo: true, absence: undefined };
-      if (!existing && local.reviews[monday(r.date)]) delete tracking.reviews[monday(r.date)];
+      if (!existing && local.reviews[monday(r.date)]) changed.push(r.date);
       if (!local.receipts[id] && r.linked && r.side && !tracking.days[r.date]?.[r.side])
         tracking.receipts[id] = { ...r, linked: false };
     }
+    result.tracking = changed.reduce(reopenWeek, tracking);
   }
-  if (tracking && !trackerSchema.safeParse(tracking).success)
+  if (result.tracking && !trackerSchema.safeParse(result.tracking).success)
     throw Error("Os dados mesclados contêm referências incompatíveis. Nada foi restaurado.");
   return result;
 }

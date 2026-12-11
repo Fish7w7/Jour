@@ -107,6 +107,8 @@ export const rulesSchema = z.object({
     .max(11),
   before: z.number().int().min(1).max(120),
   review: timeField,
+  /** When the weekly review reminder arrives. Absent: at the same time as the other reviews. */
+  weekly: z.union([z.object({ after: z.number().int().min(0).max(600) }), z.object({ time: timeField })]).optional(),
 });
 const config = z.object({
   startDate: dateField.optional(),

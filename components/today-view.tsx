@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { calendarLookup, shiftPeriod, simultaneous, type CalendarItem } from "../lib/calendar";
-import { capitalize, countdown, longDate, shortDate } from "../lib/dates";
+import { capitalize, countdown, formatDate, longDate, shortDate } from "../lib/dates";
 import { agendaDay, upcomingDates, type Birthday, type Preferences } from "../lib/schedule";
 import { activityMoment, birthdayOccurrences, contractStatus, nextRoutine, relativeDay, shortDuration, todayTracking, type TrackingTarget } from "../lib/today";
 import { timeNow } from "../lib/time-tracking";
+import { reviewPrompt } from "../lib/weekly-review";
 import type { Appearance } from "../lib/appearance";
 import { useCivilMinute } from "./civil-clock";
 import { DateHeading, Hero, SectionHeading, WeekStrip, type Entry } from "./schedule-views";
@@ -87,6 +88,7 @@ function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTr
   const hasProof = tracking && (tracking.j.attachment ||
     Object.values(preferences.tracking?.receipts ?? {}).some(receipt => receipt.date === date && receipt.linked));
   const missingMark = tracking?.s.waived ? "—" : "Pendente";
+  const review = date === today && now ? reviewPrompt(preferences, today, now) : undefined;
   return <div className="routine-day">
     <Hero entry={entry} style={style} moment={moment ? moment.label : undefined} departure={departureTime && now && now <= departureTime ? departureTime : undefined}
       onDetails={() => onDetails(date)} />
@@ -103,11 +105,23 @@ function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTr
           <dd>{tracking.s.total !== undefined ? shortDuration(tracking.s.total) : tracking.remaining !== undefined
             ? shortDuration(tracking.remaining) : "—"}</dd></div>}
       </dl>
-      {state === "planned" && <p className="muted">Sem registros efetivos.</p>}
+      {tracking.punch.state === "waiting" ? <p className="muted">Registro rápido de {tracking.punch.side === "entry" ? "entrada" : "saída"} a partir das {tracking.punch.from}.</p> :
+        tracking.punch.state === "closed" ? <p className="muted">Janela de registro rápido encerrada.</p> :
+        state === "planned" && <p className="muted">Sem registros efetivos.</p>}
       {hasProof && <Button variant="text" onClick={event => {
         event.currentTarget.focus({ preventScroll: true }); onTracking(date, "proofs");
       }}><Icon name="archive" size={16} /> Ver comprovante associado</Button>}
       {!!tracking.problems.length && <p className="routine-punch-warning"><Icon name="alert" size={16} />{tracking.problems.join(" · ")}</p>}
+    </section>}
+    {review && <section className="routine-review" aria-labelledby="routine-review-title">
+      <div>
+        <h2 id="routine-review-title">Conferência semanal</h2>
+        <p>{review.isToday ? "Hoje foi seu último dia de prática desta semana." :
+          "Sua última prática da semana foi " + formatDate(review.last, { weekday: "long" }) + "."}{" "}
+          {review.open ? "Confira os comprovantes e complete " + (review.open === 1 ? "1 jornada pendente." : review.open + " jornadas pendentes.") :
+            review.view.conflicts.length ? "Há divergências para revisar." : "Os horários estão completos: falta confirmar."}</p>
+      </div>
+      <Button variant="secondary" onClick={event => { event.currentTarget.focus({ preventScroll: true }); onTracking(today, "week"); }}>Conferir semana</Button>
     </section>}
     {children}
   </div>;

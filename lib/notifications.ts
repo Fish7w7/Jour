@@ -126,7 +126,7 @@ export function plannedNotifications(plan: PushPlan, day: string, includesTime: 
     if (!event) return;
     add(time, type + ":" + date, title, `${kinds[event.kind].label} · ${event.title} · ${eventHours(event)}`);
   }
-  if (plan.tracking) for (const alert of timeAlerts(plan.tracking,day,plan.overrides)) add(alert.time,alert.id,alert.title,"Consulte seu Controle de Ponto Pessoal no Jour.");
+  if (plan.tracking) for (const alert of timeAlerts(plan.tracking,day,plan.overrides)) add(alert.time,alert.id,alert.title,alert.body ?? "Consulte seu Controle de Ponto Pessoal no Jour.");
   const tomorrow = addDays(day, 1);
   if (settings.tomorrow.enabled) work(tomorrow, settings.tomorrow.time, "tomorrow", "Compromisso de amanhã");
   if (settings.today.enabled) work(day, settings.today.time, "today", "Compromisso de hoje");

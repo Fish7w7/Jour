@@ -62,6 +62,47 @@ export async function readPhoto(id: string): Promise<Blob | undefined> {
   );
 }
 
+// A batch being digitised is kept until each photo is saved or removed, so closing the app does not lose it.
+// It uses its own keys in the same store: records, receipts and backups never see them.
+const queueKeys = () => IDBKeyRange.bound("scan-queue", "scan-queue;", false, true);
+export async function saveScanQueue(meta: unknown, add: Record<string, unknown>, remove: string[]) {
+  const db = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("local", "readwrite"), store = tx.objectStore("local");
+    for (const key of remove) store.delete("scan-queue:" + key);
+    for (const [key, value] of Object.entries(add)) store.put(value, "scan-queue:" + key);
+    store.put(meta, "scan-queue");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+export async function loadScanQueue<T>() {
+  const db = await openDatabase();
+  const tx = db.transaction("local"), cursor = tx.objectStore("local").openCursor(queueKeys());
+  let meta: T | undefined;
+  const values: Record<string, unknown> = {};
+  return new Promise<{ meta: T; values: Record<string, unknown> } | undefined>((resolve, reject) => {
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      if (row.key === "scan-queue") meta = row.value;
+      else values[String(row.key).slice("scan-queue:".length)] = row.value;
+      row.continue();
+    };
+    tx.oncomplete = () => resolve(meta && { meta, values });
+    tx.onabort = () => reject(tx.error);
+  });
+}
+export async function clearScanQueue() {
+  const db = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("local", "readwrite");
+    tx.objectStore("local").delete(queueKeys());
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 export type ExportRecord = { at: string; format: "ZIP" | "JSON"; photos: number };
 
 export async function recordExport(entry: ExportRecord) {

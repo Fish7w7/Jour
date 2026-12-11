@@ -1,5 +1,5 @@
-import { brDate, difference, isCivilDate, monday } from "./dates.ts";
-import { changeDay, minutes } from "./time-tracking.ts";
+import { brDate, difference, isCivilDate } from "./dates.ts";
+import { changeDay, minutes, reopenWeek } from "./time-tracking.ts";
 import type { Journey, Receipt, Side, Tracker } from "./time-model.ts";
 
 const digits = (s: string) =>
@@ -189,8 +189,6 @@ export function editReceipt(t: Tracker, original: Receipt, edits: ReceiptEdits, 
         reason,
       );
   }
-  const reviews = { ...next.reviews };
-  delete reviews[monday(original.date)];
-  delete reviews[monday(edits.date)];
-  return { ...next, reviews, receipts: { ...next.receipts, [original.id]: { ...receipt, corrections } } };
+  next = reopenWeek(reopenWeek(next, original.date), edits.date);
+  return { ...next, receipts: { ...next.receipts, [original.id]: { ...receipt, corrections } } };
 }

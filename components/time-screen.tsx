@@ -9,26 +9,25 @@ import {
   longDate,
   monday,
   saoPauloToday,
-  shortDate,
   week,
 } from "../lib/dates";
-import { agendaDay, kinds, schedule, type Preferences } from "../lib/schedule";
+import { agendaDay, schedule, type Preferences } from "../lib/schedule";
 import {
   changeDay,
   clock,
   duration,
   issues,
-  elapsedPractice,
   journey,
-  lastPractice,
   locate,
   minutes,
   practical,
   practiceDates,
   receiptsByDate,
   proximity,
-  punctual,
+  quickPunch,
+  quickRecord,
   record,
+  reopenWeek,
   status,
   timeNow,
   discrepancy,
@@ -47,6 +46,9 @@ import { Icon } from "./icon";
 import { ReceiptLibrary, Scanner } from "./time-receipts";
 import type { TrackingTarget } from "../lib/today";
 import { TimeReport } from "./time-report";
+import { WeekReview, weekRange } from "./week-review";
+import { dayMark, dayMarks, weekGlance } from "./week-status";
+import { weekReview } from "../lib/weekly-review";
 
 type Area =
   | "Jornada"
@@ -74,20 +76,6 @@ const toolsList = {
   Pendências: "flag",
   Comprovantes: "archive",
   Estatísticas: "dates",
-  "Conferência semanal": "check",
-} as const;
-
-const weekIcons = {
-  Teoria: "book",
-  "Sem atividade": "minus",
-  Futura: "today",
-  Prevista: "today",
-  "Registro pendente": "alert",
-  Incompleta: "partial",
-  "Fora da tolerância": "flag",
-  Completa: "complete",
-  "Anterior ao acompanhamento": "neutral",
-  Dispensada: "minus",
 } as const;
 
 export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, today, date, onDate, write, pending, error }: Props) {
@@ -95,11 +83,15 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
   useEffect(() => { if (initialTarget === "quick") quickAction.current?.focus(); }, [initialTarget]);
   const [libraryVisit, setLibraryVisit] = useState(0);
   const [libraryScope, setLibraryScope] = useState<{ ids?: string[]; open?: string }>({});
-  const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number; opener?: HTMLElement }[]>(() => initialTarget === "scan" ? [{ area: "Jornada", date, scroll: 0 }] : []);
+  const [trail, setTrail] = useState<{ area: Area; date: string; scroll: number; opener?: HTMLElement }[]>(() =>
+    initialTarget === "scan" || initialTarget === "week" ? [{ area: "Jornada", date, scroll: 0 }] : []);
+  // The week the scanner was opened from, so receipts of other weeks can be pointed out.
+  const [scanWeek, setScanWeek] = useState<string>();
   const returnFocus = useRef<HTMLElement | undefined>(undefined);
   const targetScroll = useRef<number | undefined>(undefined);
   const [libraryDate, setLibraryDate] = useState(initialTarget === "proofs" ? date : "");
-  const [area, setArea] = useState<Area>(initialTarget === "scan" ? "Digitalização" : initialTarget === "proofs" ? "Comprovantes" : "Jornada"),
+  const [area, setArea] = useState<Area>(initialTarget === "scan" ? "Digitalização" : initialTarget === "week" ? "Conferência semanal" :
+      initialTarget === "proofs" ? "Comprovantes" : "Jornada"),
     [panel, setPanel] = useState<"manual" | "occurrence" | undefined>(initialTarget === "manual-entry" || initialTarget === "manual-exit" ? "manual" : undefined);
   const panelDraft = useRef(false);
   useEffect(() => { panelDraft.current = false; }, [panel]);
@@ -124,20 +116,20 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
     s = status(date, j, today, now, c.startDate);
   const geoContext = [date, c.geo, c.workplace?.lat, c.workplace?.lon, c.radius].join("/");
   const next = j.entry ? "exit" : "entry",
+    punch = quickPunch(p, date, today, now),
     n = minutes(now),
     start = minutes(j.shift.start),
     end = minutes(j.shift.end),
     inWindow = Math.abs(n - start) <= j.shift.early,
     outWindow = Math.abs(n - end) <= j.shift.late;
   const elapsed = j.entry && date === today ? Math.max(0, n - minutes(j.entry.time)) : 0;
-  const period = week(date),
-    work = period.filter((d) => practical(d, p.overrides));
+  const period = week(date);
   const grouped = useMemo(() => receiptsByDate(t.receipts), [t.receipts]);
   const files = grouped.get(date) ?? [];
   const problems = issues(date, p, today, now, files);
   const different = problems.includes("Horários divergentes");
   const otherProblems = problems.filter((problem) => problem !== "Horários divergentes");
-  const canQuick = active && date === today && !s.waived && !j[next];
+  const canQuick = punch.state === "open";
   const nothingDue = s.waived && !j.entry && !j.exit;
   // Reading the receipt is the suggested path once a side has no proof and nothing is waiting to be associated.
   const scanFirst = !canQuick && !nothingDue && !different && active && date <= today && files.every((r) => r.linked) &&
@@ -150,9 +142,8 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
       ).length,
     [p, t, today, now, grouped],
   );
-  const tracked = work.filter((d) => !c.startDate || d >= c.startDate);
-  const elapsedDays = tracked.filter((d) => elapsedPractice(d, journey(d, p), today, now, c.startDate));
-  const summary = elapsedDays.filter((d) => status(d, journey(d, p), today, now).complete).length;
+  const weekView = useMemo(() => weekReview(p, date, today, now), [p, date, today, now]);
+  const glance = weekGlance(weekView);
   useLayoutEffect(() => {
     if (targetScroll.current === undefined) return;
     document.querySelector("main")?.scrollTo({ top: targetScroll.current, behavior: "instant" });
@@ -213,15 +204,20 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
   const lastQuickTap = useRef(0);
   async function quick() {
     const instant = new Date(),
-      d = saoPauloToday(instant);
-    if (d !== date || !active || j[next] || instant.getTime() - lastQuickTap.current < 1500) return;
+      side = punch.side;
+    // The screen may be minutes old (app left open or back from the background): redraw with the real time.
+    setNow(timeNow(instant));
+    if (!side || saoPauloToday(instant) !== date || instant.getTime() - lastQuickTap.current < 1500) return;
     lastQuickTap.current = instant.getTime();
     let location: Geo | undefined;
     if (c.geo && c.saveGeo && geo?.context === geoContext && Date.now() - geo.at < 120000)
       location = { state: geo.value.state, ...(c.exact && { coords: geo.value.coords }) };
     const time = timeNow(instant);
-    if (await write((t) => record(t, p, d, next, { time, source: "Rápido", location }, undefined)))
-      message(sides[next] + " registrada às " + time + ". Você pode corrigir em Registro manual.");
+    const current = quickPunch(p, date, date, time);
+    if (current.state !== "open" || current.side !== side)
+      return message("A janela de registro rápido mudou. Nada foi registrado.");
+    if (await write((t) => quickRecord(t, p, side, instant, location)))
+      message(sides[side] + " registrada às " + time + ". Você pode corrigir em Registro manual.");
   }
   const header = (
     <div className="time-page-heading">
@@ -242,7 +238,7 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
   );
   const mj = journey(manual, p);
   return (
-    <div className="time-screen">
+    <div className="time-screen" data-area={area}>
       {t.config.confirmStart && (
         <p className="time-notice">
           Seu histórico continua disponível. Confira o início do acompanhamento em Ajustes → Ponto pessoal.
@@ -303,16 +299,27 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                         value={Math.min(elapsed, Math.max(1, end - minutes(j.entry.time)))} max={Math.max(1, end - minutes(j.entry.time))} />
                       <small>{shortDuration(elapsed)} desde a entrada registrada</small>
                     </div>}
-                    {!j.entry && <p className="shift-time-context">{n < start ? "Início previsto em " + shortDuration(start - n) :
+                    {!j.entry && punch.state !== "closed" && !punch.missed.length && <p className="shift-time-context">{n < start ? "Início previsto em " + shortDuration(start - n) :
                       n < end ? "Atividade prevista em andamento · Entrada sem registro" : "Horário previsto encerrado · Entrada sem registro"}</p>}
                   </>}
                   {j.note && <p className="shift-note">{j.note}</p>}
                   {!!otherProblems.length && <Feedback tone="warning">{otherProblems.join(" · ")}</Feedback>}
                   {canQuick && (
-                    <Button ref={quickAction} disabled={pending} onClick={quick}>
-                      Registrar {sides[next].toLowerCase()} agora
-                    </Button>
+                    <div className="quick-punch">
+                      <Button ref={quickAction} disabled={pending} onClick={quick}>
+                        Registrar {sides[punch.side!].toLowerCase()} agora
+                      </Button>
+                      <small>Disponível até {punch.until}{punch.missed.length ? " · " + sides[punch.missed[0]] + " sem registro" : ""}</small>
+                    </div>
                   )}
+                  {punch.state === "waiting" && <p className="quick-punch-note">
+                    {punch.missed.length ? "Janela de " + sides[punch.missed[0]].toLowerCase() + " encerrada. " : ""}
+                    Registro rápido de {sides[punch.side!].toLowerCase()} disponível a partir das {punch.from}.
+                  </p>}
+                  {punch.state === "closed" && <div className="quick-punch-note">
+                    <span>Janela de registro rápido encerrada.</span>
+                    <button className="text-button" onClick={() => navigate("Conferência semanal")}>Lançar a semana</button>
+                  </div>}
                 </>}
               {!!files.length && (
                 <button className="time-row shift-proofs" onClick={() => openProofs()}>
@@ -336,7 +343,10 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
               )}
             </JourneySummary>
             <div className="jour-shortcuts">
-              <button data-primary={scanFirst} aria-label="Digitalizar comprovante" aria-describedby="scan-hint" onClick={() => navigate("Digitalização")}>
+              <button data-primary={scanFirst} aria-label="Digitalizar comprovante" aria-describedby="scan-hint" onClick={() => {
+                setScanWeek(undefined);
+                navigate("Digitalização");
+              }}>
                 <Icon name="scan" />
                 <span><b>Digitalizar comprovante</b><small id="scan-hint">Lê os dados pela foto do papel</small></span>
               </button>
@@ -437,14 +447,11 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                         "Excluir os horários, ocorrências e histórico desta data? Os comprovantes continuarão arquivados.",
                       ) &&
                       (await write((t) => {
-                        const days = { ...t.days },
-                          reviews = { ...t.reviews };
+                        const days = { ...t.days };
                         delete days[date];
-                        delete reviews[monday(date)];
+                        // The day's history goes with it; the old confirmation is noted on another day of the week.
                         return {
-                          ...t,
-                          days,
-                          reviews,
+                          ...reopenWeek({ ...t, days }, date),
                           receipts: Object.fromEntries(
                             Object.entries(t.receipts).map(([id, r]) => [
                               id,
@@ -463,74 +470,48 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
             </details>
           </div>
           <div className="stack">
-            <section className="time-card">
-              <h2>Sua semana</h2>
+            <section className="time-card week-card">
+              <div className="week-card-heading">
+                <h2>Sua semana</h2>
+                <span>{weekRange(period[0], period[6], today)}</span>
+              </div>
               <div className="jour-week">
-                {period.map((d) => {
-                  const row = journey(d, p),
-                    w = practical(d, p.overrides),
-                    st = status(d, row, today, now),
-                    kind = agendaDay(d, p.overrides).event.kind;
-                  const outside = (["entry", "exit"] as const).some(
-                    (k) => row[k] && punctual(k, row[k], row) !== "Dentro da tolerância",
-                  );
-                  const state = !w
-                    ? kind === "senac"
-                      ? "Teoria"
-                      : "Sem atividade"
-                    : c.startDate && d < c.startDate
-                      ? "Anterior ao acompanhamento"
-                      : d > today
-                        ? "Futura"
-                        : outside
-                          ? "Fora da tolerância"
-                          : st.complete
-                            ? "Completa"
-                            : row.entry || row.exit
-                              ? "Incompleta"
-                              : st.waived
-                                ? "Dispensada"
-                                : st.problems.length
-                                  ? "Registro pendente"
-                                  : "Prevista";
+                {weekView.days.map((day) => {
+                  const d = day.date,
+                    mark = dayMark(day);
                   return (
                     <button
                       key={d}
                       data-today={d === today}
                       aria-pressed={d === date}
-                      aria-label={longDate(d) + ", " + state}
+                      aria-label={longDate(d) + ", " + mark.label}
                       aria-current={d === today ? "date" : undefined}
                       onClick={() => show(d)}
                     >
                       <small>{formatDate(d, { weekday: "short" }).slice(0, 3)}</small>
                       <b>{Number(d.slice(-2))}</b>
-                      <span title={state} data-state={state}>
-                        <Icon name={weekIcons[state]} size={17} />
+                      <span title={mark.label} data-tone={mark.tone}>
+                        <Icon name={mark.icon} size={17} />
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <p>
-                {shortDate(period[0])} – {shortDate(period[6])}
-              </p>
-              <strong>
-                {summary} de {elapsedDays.length}{" "}
-                {elapsedDays.length === 1
-                  ? "jornada acompanhada concluída"
-                  : "jornadas acompanhadas concluídas"}
-              </strong>
-              <small>
-                {work.length} práticas previstas · {tracked.length} no acompanhamento · {elapsedDays.length}{" "}
-                {elapsedDays.length === 1 ? "decorrida" : "decorridas"}
-              </small>
-              <details>
-                <DisclosureTitle>Legenda da semana</DisclosureTitle>
+              <button type="button" className="week-glance" aria-label="Conferir semana" aria-describedby="week-glance-text"
+                onClick={() => navigate("Conferência semanal")}>
+                <span id="week-glance-text">
+                  <strong data-attention={weekView.missing + weekView.conflicts.length > 0 || undefined}>{glance.title}</strong>
+                  {glance.detail && <small>{glance.detail}</small>}
+                </span>
+                <span className="week-glance-go">Conferir semana <Icon name="right" size={15} /></span>
+              </button>
+              <details className="week-legend">
+                <DisclosureTitle>Legenda</DisclosureTitle>
                 <ul className="week-key">
-                  {Object.entries(weekIcons).map(([label, icon]) => (
-                    <li key={label}>
-                      <Icon name={icon} size={16} />
-                      {label}
+                  {Object.values(dayMarks).map((mark) => (
+                    <li key={mark.label}>
+                      <Icon name={mark.icon} size={16} />
+                      {mark.label}
                     </li>
                   ))}
                 </ul>
@@ -559,6 +540,7 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
           p={p}
           write={write}
           today={today}
+          week={scanWeek}
           scanGuard={scanGuard}
           onFinish={back}
           onDay={(d) => {
@@ -573,134 +555,17 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
           }}
         />
       ) : area === "Conferência semanal" ? (
-        <section className="time-card form-stack time-review">
-          <label>
-            Semana de
-            <input type="date" value={date} onChange={(e) => e.target.value && onDate(e.target.value)} />
-          </label>
-          <p>
-            {shortDate(period[0])} – {shortDate(period[6])} · Última prática:{" "}
-            {lastPractice(date, p) ? shortDate(lastPractice(date, p)!) : "Nenhuma"}
-          </p>
-          <div className="week-progress">
-            <b>Conferência dos registros</b>
-            <small>Inclui horários e comprovantes existentes, inclusive retroativos.</small>
-            {(() => {
-              const items = period
-                .flatMap((d) => [t.days[d]?.entry, t.days[d]?.exit, ...(grouped.get(d) ?? [])])
-                .filter(Boolean);
-              const done = items.filter((m) => m?.checked).length;
-              return (
-                <>
-                  <span>
-                    {done} de {items.length} conferidos
-                  </span>
-                  <progress aria-label="Conferência semanal" value={done} max={items.length || 1} />
-                </>
-              );
-            })()}
-          </div>
-          {period.map((d) => {
-            const row = journey(d, p),
-              req = practical(d, p.overrides),
-              proof = grouped.get(d) ?? [];
-            const dayIssues = issues(d, p, today, now, proof);
-            const dayState = status(d, row, today, now, c.startDate);
-            return (
-              <div key={d} className="time-review-day">
-                <button className="time-row" onClick={() => show(d)}>
-                  <b>
-                    {shortDate(d)} · {kinds[agendaDay(d, p.overrides).event.kind].label}
-                  </b>
-                  <span>
-                    {req
-                      ? (row.entry?.time ?? "—") + " / " + (row.exit?.time ?? "—")
-                      : kinds[agendaDay(d, p.overrides).event.kind].label + " · dispensado"}
-                  </span>
-                </button>
-                {req && (
-                  <>
-                    <small>{[row.checked ? "Jornada conferida" : dayState.complete ? "Horários completos" : null, row.occurrence, ...dayIssues].filter(Boolean).join(" · ")}</small>
-                    {(["entry", "exit"] as const).map((side) => {
-                      const mark = row[side];
-                      return (
-                        mark && (
-                          <div className="time-review-mark" key={side}>
-                            <span>
-                              {sides[side]} · {punctual(side, mark, row)}
-                            </span>
-                            <button
-                              className="text-button"
-                              disabled={!!mark.checked}
-                              onClick={() =>
-                                void write((t) => {
-                                  const day = t.days[d],
-                                    latest = day?.[side];
-                                  if (!latest || latest.time !== mark.time) throw Error("O registro mudou.");
-                                  const at = new Date().toISOString(),
-                                    result = { ...day, [side]: { ...latest, checked: at } };
-                                  if (result.entry?.checked && result.exit?.checked) result.checked = at;
-                                  return { ...t, days: { ...t.days, [d]: result } };
-                                })
-                              }
-                            >
-                              {mark.checked ? "Conferido" : "Conferir"}
-                            </button>
-                          </div>
-                        )
-                      );
-                    })}
-                    {proof.length > 0 && (
-                      <small>
-                        {proof.filter((r) => r.checked).length} de {proof.length} comprovantes conferidos
-                        {proof.some((r) => r.resolution) ? " · diferença revisada" : ""}
-                      </small>
-                    )}
-                    {req &&
-                      d <= today &&
-                      (!c.startDate || d >= c.startDate || !!t.days[d]) &&
-                      (!row.entry || !row.exit) && (
-                        <button
-                          className="text-button"
-                          onClick={() => edit(d, !row.entry ? "entry" : "exit")}
-                        >
-                          Completar horário
-                        </button>
-                      )}
-                    {proof.length > 0 && (
-                      <button
-                        className="text-button"
-                        onClick={() => {
-                          navigate("Comprovantes");
-                          setLibraryDate(d);
-                        }}
-                      >
-                        Ver comprovantes ({proof.length})
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
-          <p>
-            {t.reviews[monday(date)]
-              ? "Semana conferida em " + new Date(t.reviews[monday(date)]).toLocaleString("pt-BR")
-              : "Conferência semanal pendente"}
-          </p>
-          <button
-            className="primary-button"
-            disabled={!work.length || work.at(-1)! > today}
-            onClick={() =>
-              void write((t) => ({
-                ...t,
-                reviews: { ...t.reviews, [monday(date)]: new Date().toISOString() },
-              }))
-            }
-          >
-            Confirmar revisão da semana
-          </button>
-        </section>
+        <WeekReview p={p} today={today} now={now} date={date} onDate={onDate} write={write} pending={pending}
+          onDay={show}
+          onProofs={(d) => {
+            navigate("Comprovantes");
+            setLibraryDate(d);
+          }}
+          onScan={(weekStart) => {
+            setScanWeek(weekStart);
+            navigate("Digitalização");
+          }}
+        />
       ) : null}
       {(area === "Comprovantes" || trail.some((x) => x.area === "Comprovantes")) && (
         <div hidden={area !== "Comprovantes"}>

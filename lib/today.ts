@@ -1,7 +1,7 @@
 import { itemHours, type CalendarItem } from "./calendar.ts";
 import { difference, nextAnnual, remaining } from "./dates.ts";
 import { agendaDay, contractProgress, kinds, nextCommitment, schedule, validBirthday, type Birthday, type Preferences } from "./schedule.ts";
-import { duration, issues, journey, minutes, practical, status } from "./time-tracking.ts";
+import { duration, issues, journey, minutes, practical, quickPunch, status } from "./time-tracking.ts";
 
 export const dateSearch = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR").trim();
 
@@ -37,7 +37,7 @@ export function shortDuration(value: number) {
   return value < 60 ? value + " min" : duration(value);
 }
 
-export type TrackingTarget = "journey" | "quick" | "scan" | "manual-entry" | "manual-exit" | "proofs";
+export type TrackingTarget = "journey" | "quick" | "scan" | "manual-entry" | "manual-exit" | "proofs" | "week";
 
 export function todayTracking(p: Preferences, date: string, today: string, now: string) {
   const t = p.tracking, config = t?.config;
@@ -46,13 +46,13 @@ export function todayTracking(p: Preferences, date: string, today: string, now: 
   if (config.startDate && date < config.startDate && !t?.days[date]) return;
   const s = status(date, j, today, now, config.startDate);
   const problems = date > today ? [] : issues(date, p, today, now);
-  const next = j.entry ? "exit" : "entry";
+  const punch = quickPunch(p, date, today, now);
   const label = j.occurrence ?? (date > today ? "Jornada prevista" : s.complete ? "Jornada completa" : s.label);
   let action = "Consultar jornada", target: TrackingTarget = "journey";
-  if (!s.waived && !s.complete && date === today && !j[next]) {
-    action = next === "entry" ? "Registrar entrada" : "Registrar saída";
+  if (punch.state === "open") {
+    action = punch.side === "entry" ? "Registrar entrada" : "Registrar saída";
     target = "quick";
-  } else if (!s.waived && date < today && (!j.entry || !j.exit) && s.problems.length) {
+  } else if (!s.waived && (date < today && (!j.entry || !j.exit) && s.problems.length || punch.state === "closed")) {
     action = "Resolver pendência";
     target = j.entry ? "manual-exit" : "manual-entry";
   } else if (s.complete && !j.checked) action = "Conferir jornada";
@@ -60,7 +60,7 @@ export function todayTracking(p: Preferences, date: string, today: string, now: 
     action = "Digitalizar comprovante"; target = "scan";
   }
   return {
-    j, s, problems, label, target, action,
+    j, s, problems, label, target, action, punch,
     remaining: date === today && j.entry && !j.exit && !s.waived && now < j.shift.end
       ? minutes(j.shift.end) - minutes(now) : undefined,
   };

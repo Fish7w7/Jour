@@ -9,13 +9,15 @@ import { Icon } from "./icon";
 import { Sheet } from "./sheets";
 import { ReadingFields, useProofReader } from "./proof-reading";
 import { uniqueValue } from "../lib/slip-ocr";
-import { brDate, capitalize, isCivilDate, longDate, monday, monthLabel, saoPauloToday } from "../lib/dates";
-import { dateWarning, editReceipt, duplicates, suggestSide, fingerprint } from "../lib/receipts";
+import { addDays, brDate, capitalize, isCivilDate, longDate, monday, monthLabel, saoPauloToday } from "../lib/dates";
+import { associate, isPending, itemLabel, itemWarnings, newDraft, nextItem, withReading, type Draft, type Hint, type QueueItem } from "../lib/scan-queue";
+import { loadQueue, QueueStrip, useQueueStore, type SavedQueue } from "./scan-queue";
+import { dateWarning, editReceipt, duplicates, fingerprint } from "../lib/receipts";
 import { Photo, SlipAdjustment } from "./slip-adjustment";
 import { imageDefaults, processedImage, type SlipOptions } from "../lib/slip-image";
 import { readPhoto } from "../lib/storage";
 import { archive, download, photoName } from "../lib/time-files";
-import { discrepancy, changeDay, journey, practical, punctual, record, minutes } from "../lib/time-tracking";
+import { discrepancy, changeDay, journey, practical, punctual, record, reopenWeek, minutes } from "../lib/time-tracking";
 import { ProofDifferences } from "./proof-difference";
 import { emptyTracker, sides, type Side, type WriteTracker, type Receipt } from "../lib/time-model";
 import type { Preferences } from "../lib/schedule";
@@ -81,77 +83,75 @@ function StoredPhoto({ r, write, onAvailable }: {
   </>;
 }
 const mimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
-type BatchItem = {
-  processed?: boolean;
-  saved?: string;
-  keptPhoto?: boolean;
-  duplicate?: boolean;
-  failed?: boolean;
-  problem?: "leitura" | "gravação";
-  ignored?: boolean;
-  updated?: string;
-};
 type ScannerProps = {
   p: Preferences;
   write: WriteTracker;
   today: string;
+  /** Monday of the week being reviewed, when the scan starts from the weekly review. */
+  week?: string;
   scanGuard: React.RefObject<(() => boolean) | null>;
   onFinish: () => void;
   onDay: (d: string) => void;
   onLibrary: (ids?: string[], open?: string) => void;
 };
-export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary }: ScannerProps) {
-  const [finished, setFinished] = useState(false);
-  const [hint, setHint] = useState<{ date: string; side: Side }>();
+const dayChip = (date: string) =>
+  new Date(date + "T12:00:00Z").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric", timeZone: "UTC" });
+
+export function Scanner({ p, write, today, week, scanGuard, onFinish, onDay, onLibrary }: ScannerProps) {
+  const [items, setItems] = useState<QueueItem[]>([]),
+    [currentId, setCurrentId] = useState(""),
+    [finished, setFinished] = useState(false),
+    [wasCancelled, setWasCancelled] = useState(false),
+    [paused, setPaused] = useState(false),
+    [hint, setHint] = useState<Hint>(),
+    [batchWeek, setBatchWeek] = useState(week),
+    [batchChoice, setBatchChoice] = useState(""),
+    [saved, setSaved] = useState<SavedQueue>(),
+    [msg, setMsg] = useState("");
+  const [saving, setSaving] = useState(false),
+    saveLock = useRef(false);
   const reader = useProofReader();
-  const { busy, stage, percent, cancel, reading } = reader;
-  const [wasCancelled, setWasCancelled] = useState(false);
+  const { busy, stage, percent, cancel } = reader;
+  const running = useRef<{ id: string } | null>(null);
+  const multi = items.length > 1;
+  const current = finished ? undefined : items.find((item) => item.id === currentId);
+  const file = current?.file;
+  const store = useQueueStore(multi && !finished, items, { batchChoice, week: batchWeek, hint });
+  // A reading finishes later: it must see the data as it is then, not as it was when it started.
+  const latest = useRef({ p, today, currentId, hint, items });
+  latest.current = { p, today, currentId, hint, items };
+  const policy = retentionFor(p.tracking?.config ?? emptyTracker.config);
+  const gray = p.tracking?.config.grayscale ?? true;
   const finishHeading = useRef<HTMLHeadingElement>(null);
+
+  const patch = (id: string, change: (item: QueueItem) => QueueItem) =>
+    setItems((list) => list.map((item) => (item.id === id ? change(item) : item)));
+  const edit = (id: string, change: (draft: Draft, item: QueueItem) => Draft) =>
+    patch(id, (item) => ({ ...item, draft: change(item.draft, item) }));
+
   useEffect(() => {
     if (finished) {
       finishHeading.current?.focus({ preventScroll: true });
       document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [finished]);
-  const [queue, setQueue] = useState<(File | undefined)[]>([]),
-    [index, setIndex] = useState(0),
-    file = finished ? undefined : queue[index];
-  const policy = retentionFor(p.tracking?.config ?? emptyTracker.config);
-  const [batchChoice, setBatchChoice] = useState("");
-  const [individualChoice, setIndividualChoice] = useState("");
-  const choice = individualChoice || batchChoice || (policy === "ask" ? "" : policy);
-  const gray = p.tracking?.config.grayscale ?? true;
-  const [manualOptions, setManualOptions] = useState<SlipOptions>();
-  const [hash, setHash] = useState("");
-  const [date, setDate] = useState(""),
-    [time, setTime] = useState(""),
-    [nsr, setNsr] = useState(""),
-    [side, setSide] = useState<Side | "">("");
-  const recognized = {
-    date: (reading && uniqueValue(reading, "date")) || undefined,
-    time: (reading && uniqueValue(reading, "time")) || undefined,
-    nsr: (reading && uniqueValue(reading, "nsr")) || undefined,
-  };
-  // Fields the person changed. Reading the photo again keeps them.
-  const edited = useRef(new Set<"date" | "time" | "nsr" | "side" | "decision">());
-  const [personalTime, setPersonalTime] = useState("");
-  const [decision, setDecision] = useState("archive"),
-    [reason, setReason] = useState(""),
-    [dup, setDup] = useState(""),
-    [msg, setMsg] = useState("");
-  const [saving, setSaving] = useState(false),
-    saveLock = useRef(false);
-  const [review, setReview] = useState(false),
-    [batch, setBatch] = useState<Record<number, BatchItem>>({});
-  const counts = Object.values(batch);
+  useEffect(() => {
+    if (current?.id) document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
+  }, [current?.id]);
+  useEffect(() => {
+    let live = true;
+    void loadQueue().then((found) => { if (live) setSaved(found); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  // A batch is kept on the device, so leaving does not lose it. A single photo is not.
+  const kept = multi && !store.failed;
   useEffect(() => {
     if (!file) return;
     const guard = () =>
       !saveLock.current &&
-      window.confirm(
-        "Descartar a revisão e as imagens restantes? Os comprovantes já salvos continuam na biblioteca.",
-      );
+      (kept || window.confirm("Descartar a revisão e as imagens restantes? Os comprovantes já salvos continuam na biblioteca."));
     const unload = (event: BeforeUnloadEvent) => {
+      if (kept) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -161,41 +161,96 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       scanGuard.current = null;
       window.removeEventListener("beforeunload", unload);
     };
-  }, [file, scanGuard]);
+  }, [file, kept, scanGuard]);
+  // What to do on confirming depends on what is already recorded, which changes as receipts are saved.
   useEffect(() => {
-    edited.current.clear();
-    setIndividualChoice("");
-    setReview(false);
-    setDate(hint?.date ?? "");
-    setTime("");
-    setSide(hint?.side ?? "");
-    reader.clear();
-    setNsr("");
-    setReason("");
-    setDup("");
-    setDecision("archive");
-    setPersonalTime("");
-    setHash("");
-    setManualOptions(undefined);
-    let live = true;
-    if (file)
-      void fingerprint(file)
-        .then((h) => {
-          if (live) setHash(h);
-        })
-        .catch(() => {
-          if (live) {
-            setMsg("Falha ao identificar a imagem. Tente importá-la novamente.");
-            setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
-          }
-        });
-    return () => {
-      live = false;
+    setItems((list) => list.map((item) =>
+      isPending(item) && item.draft.review && item.draft.time && !item.draft.edited.includes("decision")
+        ? { ...item, draft: associate(item.draft, p, today, { readSide: item.reading?.side, hint: latest.current.hint }) }
+        : item));
+  }, [p.tracking]);
+
+  async function read(item: QueueItem) {
+    const job = { id: item.id };
+    running.current = job;
+    patch(job.id, (i) => ({ ...i, status: "reading", queued: false }));
+    const manual = item.draft.manualOptions;
+    try {
+      const result = await reader.run(item.file!, manual ?? { ...imageDefaults, gray }, !manual);
+      if (running.current !== job) return;
+      if (!result) return patch(job.id, (i) => ({ ...i, status: i.reading ? "read" : "waiting" }));
+      const fields = {
+        date: uniqueValue(result, "date"),
+        time: uniqueValue(result, "time"),
+        nsr: uniqueValue(result, "nsr"),
+      };
+      const { p, today, hint, currentId } = latest.current;
+      patch(job.id, (i) => ({
+        ...i, status: "read", reading: result, problem: undefined,
+        draft: withReading(i.draft, fields, result.side, p, today, hint),
+      }));
+      const draft = latest.current.items.find((i) => i.id === job.id)?.draft;
+      if (currentId === job.id) setMsg(
+        result.multiple
+          ? "Recorte um único documento para continuar."
+          : draft?.edited.length
+            ? "Nova leitura concluída. Os campos que você alterou foram mantidos."
+            : fields.date && fields.time
+              ? "Leitura concluída. Confira a foto e confirme os campos."
+              : "Leitura parcial. Ajuste a imagem ou complete os campos.",
+      );
+    } catch {
+      if (running.current !== job) return;
+      patch(job.id, (i) => ({ ...i, status: "failed", problem: "leitura", draft: { ...i.draft, review: true } }));
+      if (latest.current.currentId === job.id) setMsg("OCR indisponível. Tente novamente ou revise os campos manualmente.");
+    } finally {
+      if (running.current === job) running.current = null;
+    }
+  }
+  // One photo is read at a time: first what the person asked for, then, in a batch, the next one waiting.
+  useEffect(() => {
+    if (finished || running.current) return;
+    const next = items.find((i) => i.file && i.status === "waiting" && i.queued)
+      ?? (multi && !paused ? items.find((i) => i.file && i.status === "waiting" && !i.draft.review) : undefined);
+    if (next) void read(next);
+  });
+  function stopReading() {
+    const job = running.current;
+    running.current = null;
+    cancel();
+    if (job) patch(job.id, (i) => (i.status === "reading" ? { ...i, status: i.reading ? "read" : "waiting" } : i));
+    return job;
+  }
+  // The system may suspend the reader in the background and never finish it. Read that photo again.
+  const resumeReading = useRef(() => {});
+  resumeReading.current = () => {
+    const job = stopReading();
+    if (!job) return;
+    patch(job.id, (i) => ({ ...i, status: "waiting", queued: true }));
+    setMsg("A leitura foi retomada depois que o Jour ficou em segundo plano.");
+  };
+  useEffect(() => {
+    let hiddenAt = 0;
+    const change = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else {
+        if (hiddenAt && Date.now() - hiddenAt > 30_000) resumeReading.current();
+        hiddenAt = 0;
+      }
     };
-  }, [file, index, hint]);
-  useEffect(() => {
-    if (file) document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" });
-  }, [file, index]);
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
+
+  function identify(id: string, blob: Blob) {
+    void fingerprint(blob).then(
+      (hash) => patch(id, (i) => ({ ...i, hash })),
+      () => {
+        patch(id, (i) => ({ ...i, status: "failed", problem: "leitura", draft: { ...i.draft, review: true } }));
+        setMsg("Falha ao identificar a imagem. Tente importá-la novamente.");
+      },
+    );
+  }
   function load(files: FileList | null) {
     if (!files?.length) return;
     const list = Array.from(files);
@@ -205,104 +260,117 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       setMsg("Use JPEG, PNG ou WebP de até 20 MB por arquivo.");
       return;
     }
-    cancel();
-    setWasCancelled(false);
-    setBatch({});
-    setBatchChoice("");
-    setQueue(list);
-    setIndex(0);
-    setMsg("");
-  }
-  const t = p.tracking ?? emptyTracker,
-    active = isCivilDate(date) && practical(date, p.overrides),
-    j = journey(date, p);
-  const matches = duplicates(Object.values(t.receipts), hash, date, time, nsr),
-    existing = side ? j[side] : undefined;
-  // Suggests the punch type and what to do on confirming. Runs after a reading and again when the person
-  // corrects the date or time, never replacing a type or an action they chose themselves.
-  function associate(nextDate: string, nextTime: string, readSide?: Side, chosenSide?: Side | "") {
-    const kept = edited.current;
-    const valid = isCivilDate(nextDate);
-    const suggested = valid && nextTime ? readSide ?? suggestSide(nextTime, journey(nextDate, p)) : "";
-    const nextSide = chosenSide ?? (kept.has("side") ? side : suggested || (hint?.date === nextDate ? hint.side : ""));
-    setSide(nextSide);
-    const open = valid && !dateWarning(nextDate, today) && practical(nextDate, p.overrides);
-    if (!kept.has("decision")) setDecision(open && nextSide && !journey(nextDate, p)[nextSide] ? "use" : "archive");
-    // A chosen action that needs a practical day cannot survive a date without one.
-    else if (!open) setDecision("archive");
-  }
-  async function recognize(forceAuto = false) {
-    if (!file || busy || saving) return;
-    setMsg("");
-    try {
-      const manual = forceAuto ? undefined : manualOptions;
-      const result = await reader.run(file, manual ?? { ...imageDefaults, gray }, !manual);
-      if (!result) return;
-      if (!manual) setManualOptions(undefined);
-      const fields = {
-        date: uniqueValue(result, "date"),
-        time: uniqueValue(result, "time"),
-        nsr: uniqueValue(result, "nsr"),
-      };
-      setReview(true);
-      setBatch((prev) => ({
-        ...prev,
-        [index]: {
-          ...prev[index],
-          processed: true,
-          failed: false,
-          duplicate:
-            duplicates(Object.values(t.receipts), hash, fields.date, fields.time, fields.nsr).length > 0,
-        },
-      }));
-      const kept = edited.current;
-      const next = {
-        date: kept.has("date") ? date : fields.date,
-        time: kept.has("time") ? time : fields.time,
-        nsr: kept.has("nsr") ? nsr : fields.nsr,
-      };
-      setDate(next.date);
-      setTime(next.time);
-      setNsr(next.nsr);
-      associate(next.date, next.time, result.side);
-      setMsg(
-        result.multiple
-          ? "Recorte um único documento para continuar."
-          : kept.size
-            ? "Nova leitura concluída. Os campos que você alterou foram mantidos."
-            : next.date && next.time
-              ? "Leitura concluída. Confira a foto e confirme os campos."
-              : "Leitura parcial. Ajuste a imagem ou complete os campos.",
-      );
-    } catch {
-      setReview(true);
-      setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "leitura" } }));
-      setMsg("OCR indisponível. Tente novamente ou revise os campos manualmente.");
+    if (saved) {
+      if (!window.confirm("Descartar a digitalização que ficou pela metade? Os comprovantes já salvos continuam na biblioteca.")) return;
+      store.clear();
+      setSaved(undefined);
     }
+    stopReading();
+    reader.clear();
+    const added: QueueItem[] = list.map((f) => ({ id: crypto.randomUUID(), file: f, hash: "", status: "waiting", draft: newDraft(hint) }));
+    setWasCancelled(false);
+    setPaused(false);
+    setBatchChoice("");
+    setBatchWeek(week);
+    setFinished(false);
+    setItems(added);
+    setCurrentId(added[0].id);
+    setMsg("");
+    for (const item of added) identify(item.id, item.file!);
   }
-  function advance(item: BatchItem, stop = false) {
-    const next = { ...batch, [index]: { ...batch[index], ...item } };
-    const remaining = queue
-      .map((_, i) => i)
-      .filter((i) => i !== index && !next[i]?.saved && !next[i]?.ignored);
-    if (stop) for (const i of remaining) next[i] = { ...next[i], ignored: true };
-    setQueue(files => files.map((f, i) => next[i]?.saved || (next[i]?.ignored && !next[i]?.failed) ? undefined : f));
-    setBatch(next);
-    if (busy || stop || !remaining.length) cancel();
-    if (stop) setWasCancelled(true);
-    if (!stop && remaining.length) setIndex(remaining[0]);
-    else setFinished(true);
+  function resume() {
+    if (!saved) return;
+    setItems(saved.items);
+    setBatchChoice(saved.batchChoice);
+    setBatchWeek(saved.week);
+    setHint(saved.hint);
+    setCurrentId((saved.items.find((i) => i.status === "read") ?? saved.items.find(isPending))!.id);
+    setFinished(false);
+    setPaused(false);
+    setSaved(undefined);
+    for (const item of saved.items) if (!item.hash && item.file) identify(item.id, item.file);
   }
-  function reset(nextHint?: typeof hint) {
+  function discard() {
+    if (!window.confirm("Descartar as fotos que faltam? Os comprovantes já salvos continuam na biblioteca.")) return;
+    store.clear();
+    setSaved(undefined);
+  }
+  function open(id: string) {
+    setCurrentId(id);
+    setMsg("");
+  }
+  function request(id: string, automatic = false) {
+    setMsg("");
+    patch(id, (i) => ({
+      ...i, status: "waiting", queued: true,
+      draft: automatic ? { ...i.draft, manualOptions: undefined } : i.draft,
+    }));
+  }
+  function close() {
+    stopReading();
+    reader.clear();
+    store.clear();
+    setFinished(true);
+  }
+  // The item is done, saved or removed: its photo leaves memory and the next one opens.
+  function settle(id: string, change: Partial<QueueItem>) {
+    const done = (i: QueueItem): QueueItem =>
+      i.id === id ? { ...i, ...change, file: undefined, reading: undefined, queued: false } : i;
+    if (running.current?.id === id) stopReading();
+    setItems((list) => list.map(done));
+    const following = nextItem(latest.current.items.map(done), id);
+    if (following) setCurrentId(following.id);
+    else close();
+  }
+  function reset(nextHint?: Hint) {
+    stopReading();
+    reader.clear();
     setHint(nextHint);
-    setQueue([]);
-    setIndex(0);
-    setBatch({});
+    setItems([]);
+    setCurrentId("");
     setFinished(false);
     setMsg("");
   }
+  function cancelAll() {
+    if (saveLock.current) return;
+    if (!window.confirm("Descartar a revisão e as imagens restantes? Os comprovantes já salvos continuam na biblioteca.")) return;
+    if (!multi) return reset();
+    // Failed photos stay available until the screen is left, so they can be tried again.
+    setItems((list) => list.map((i) =>
+      !isPending(i) ? i
+        : i.status === "failed" || i.problem ? { ...i, status: "failed" }
+          : { ...i, status: "skipped", file: undefined, reading: undefined }));
+    setWasCancelled(true);
+    close();
+  }
+
+  const t = p.tracking ?? emptyTracker,
+    draft = current?.draft ?? newDraft(),
+    { date, time, nsr, side, decision, personalTime, reason } = draft,
+    reading = current?.reading,
+    isReading = current?.status === "reading",
+    choice = draft.storage || batchChoice || (policy === "ask" ? "" : policy),
+    active = isCivilDate(date) && practical(date, p.overrides),
+    j = journey(date, p);
+  const matches = duplicates(Object.values(t.receipts), current?.hash ?? "", date, time, nsr),
+    existing = side ? j[side] : undefined;
+  const warnings = current && (multi || batchWeek) && current.status === "read"
+    ? itemWarnings(current, items, p, today, batchWeek) : [];
+  const weekDays = batchWeek
+    ? Array.from({ length: 7 }, (_, n) => addDays(batchWeek, n)).filter((d) => d <= today && practical(d, p.overrides))
+    : [];
+  function change(key: "date" | "time" | "nsr", value: string) {
+    edit(currentId, (d, item) => {
+      const next = { ...d, [key]: value, edited: [...new Set([...d.edited, key])] };
+      return key === "nsr" ? next : associate(next, p, today, { readSide: item.reading?.side, hint });
+    });
+  }
+  const set = (values: Partial<Draft>) => edit(currentId, (d) => ({ ...d, ...values }));
+
   async function save() {
-    if (saveLock.current || !file) return;
+    if (saveLock.current || !current?.file) return;
+    const { id: itemId, file, hash } = current;
+    const dup = draft.duplicate;
     if (
       !isCivilDate(date) ||
       !hash ||
@@ -381,9 +449,9 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                         choice: decision === "keep" || chosen !== time ? "accepted" : "corrected",
                       }
                     : undefined,
-                readDate: recognized.date,
-                readTime: recognized.time,
-                readNsr: recognized.nsr || undefined,
+                readDate: (reading && uniqueValue(reading, "date")) || undefined,
+                readTime: (reading && uniqueValue(reading, "time")) || undefined,
+                readNsr: (reading && uniqueValue(reading, "nsr")) || undefined,
                 side: side || undefined,
                 nsr: nsr || undefined,
                 hash,
@@ -409,24 +477,24 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                     : "Comprovante associado · ") + (r.time ?? ""),
               reason,
             );
-          const reviews = { ...next.reviews };
-          delete reviews[monday(r.date)];
-          return { ...next, reviews, receipts: { ...next.receipts, [id]: r } };
+          next = reopenWeek(next, r.date);
+          return { ...next, receipts: { ...next.receipts, [id]: r } };
         },
         keepPhoto ? { [id]: file } : {},
       );
       if (ok) {
-        advance({
+        setMsg("Comprovante salvo. Revise a próxima imagem.");
+        settle(itemId, {
+          status: "saved",
           saved: id,
           keptPhoto: keepPhoto,
-          failed: false,
+          problem: undefined,
           duplicate: !!matches.length,
           updated: !replace && decision !== "archive" ? date : undefined,
         });
-        setMsg("Comprovante salvo. Revise a próxima imagem.");
       } else {
-        setBatch((prev) => ({ ...prev, [index]: { ...prev[index], failed: true, problem: "gravação" } }));
-        setMsg("A gravação falhou. Tente salvar novamente ou pule esta imagem para reprocessá-la.");
+        patch(itemId, (i) => ({ ...i, problem: "gravação" }));
+        setMsg("A gravação falhou. Tente salvar novamente ou remova esta foto da fila.");
       }
     } finally {
       setSaving(false);
@@ -434,22 +502,22 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     }
   }
   if (finished) {
-    const retained = counts.filter(item => item.keptPhoto).length;
-    const saved = counts.flatMap((item) => (item.saved ? [item.saved] : []));
-    const receipt = queue.length === 1 && saved.length ? t.receipts[saved[0]] : undefined;
+    const retained = items.filter((i) => i.keptPhoto).length;
+    const done = items.flatMap((i) => (i.saved ? [i.saved] : []));
+    const receipt = items.length === 1 && done.length ? t.receipts[done[0]] : undefined;
     const linked = receipt && Object.values(t.receipts).filter((r) => r.linked && r.date === receipt.date);
     const missing = (["entry", "exit"] as const).find((k) => !linked?.some((r) => r.side === k));
-    const errors = queue.map((_, i) => i).filter((i) => batch[i]?.failed && !batch[i]?.saved);
-    const needsReview = saved.filter((id) => {
+    const errors = items.filter((i) => i.status === "failed" && i.file);
+    const needsReview = done.filter((id) => {
       const r = t.receipts[id];
       return r && (!r.linked || !r.checked || discrepancy(r, journey(r.date, p)) === "Horários divergentes");
     });
-    const ignored = counts.filter((x) => x.ignored && !x.failed).length;
-    const partial = errors.length > 0 || needsReview.length > 0 || (wasCancelled && saved.length > 0);
-    const problemCount = counts.filter((x) => x.failed || (x.saved && needsReview.includes(x.saved))).length;
+    const ignored = items.filter((i) => i.status === "skipped").length;
+    const partial = errors.length > 0 || needsReview.length > 0 || (wasCancelled && done.length > 0);
+    const problemCount = errors.length + needsReview.length;
     const title = receipt
       ? "Comprovante salvo!"
-      : saved.length
+      : done.length
         ? partial
           ? "Importação parcialmente concluída"
           : "Importação concluída"
@@ -461,10 +529,10 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     return (
       <section className="time-card completion form-stack">
         <Icon
-          name={receipt ? "complete" : partial ? "alert" : saved.length ? "complete" : "archive"}
+          name={receipt ? "complete" : partial ? "alert" : done.length ? "complete" : "archive"}
           size={38}
           className={
-            receipt || (saved.length && !partial) ? "success-icon" : partial ? "warning-icon" : "muted"
+            receipt || (done.length && !partial) ? "success-icon" : partial ? "warning-icon" : "muted"
           }
         />
         <h2 ref={finishHeading} tabIndex={-1}>
@@ -540,6 +608,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                 </button>
               </>
             )}
+            {batchWeek && <button className="secondary-button" onClick={onFinish}>Voltar à conferência da semana</button>}
             <button className="text-button" onClick={() => reset()}>
               Digitalizar outro comprovante
             </button>
@@ -547,7 +616,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
         ) : (
           <>
             <strong className="batch-total">
-              {saved.length} de {queue.length} comprovantes salvos · {retained} {retained === 1 ? "fotografia mantida" : "fotografias mantidas"}
+              {done.length} de {items.length} comprovantes salvos · {retained} {retained === 1 ? "fotografia mantida" : "fotografias mantidas"}
             </strong>
             {wasCancelled && <p>Você encerrou a fila. Os itens já salvos estão na biblioteca.</p>}
             {problemCount > 0 && (
@@ -560,11 +629,11 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             )}
             <dl className="time-facts">
               {[
-                ["Jornadas atualizadas", new Set(counts.flatMap((x) => (x.updated ? [x.updated] : []))).size],
+                ["Jornadas atualizadas", new Set(items.flatMap((i) => (i.updated ? [i.updated] : []))).size],
                 ["Imagens ignoradas", ignored],
-                ["Possíveis duplicidades", counts.filter((x) => x.duplicate).length],
-                ["Falhas de leitura", counts.filter((x) => x.failed && x.problem === "leitura").length],
-                ["Falhas de gravação", counts.filter((x) => x.failed && x.problem === "gravação").length],
+                ["Possíveis duplicidades", items.filter((i) => i.duplicate).length],
+                ["Falhas de leitura", errors.filter((i) => i.problem === "leitura").length],
+                ["Falhas de gravação", errors.filter((i) => i.problem === "gravação").length],
                 ["Aguardando associação ou revisão", needsReview.length],
               ]
                 .filter(([, v]) => Number(v) > 0)
@@ -576,10 +645,10 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                 ))}
             </dl>
             <button className="primary-button" onClick={onFinish}>
-              Concluir
+              {batchWeek ? "Voltar à conferência da semana" : "Concluir"}
             </button>
-            {!!saved.length && (
-              <button className="secondary-button" onClick={() => onLibrary(saved)}>
+            {!!done.length && (
+              <button className="secondary-button" onClick={() => onLibrary(done)}>
                 Consultar comprovantes importados
               </button>
             )}
@@ -592,12 +661,9 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               <button
                 className="secondary-button"
                 onClick={() => {
-                  setBatch((prev) => {
-                    const next = { ...prev };
-                    for (const i of errors) next[i] = { ...next[i], ignored: false };
-                    return next;
-                  });
-                  setIndex(errors[0]);
+                  setItems((list) => list.map((i) => i.status !== "failed" || !i.file ? i
+                    : i.reading ? { ...i, status: "read" } : { ...i, status: "waiting", queued: true }));
+                  setCurrentId(errors[0].id);
                   setFinished(false);
                   setMsg("");
                 }}
@@ -613,21 +679,30 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       </section>
     );
   }
+  const left = saved?.items.filter(isPending).length ?? 0;
   return (
     <section className="time-card form-stack scanner-surface">
       <ol className="scan-steps" aria-label="Etapas da digitalização">
         {["Captura", "Leitura", "Revisão"].map((name, i) => (
-          <li key={name} aria-current={i === (!file ? 0 : review && !busy ? 2 : 1) ? "step" : undefined}>
+          <li key={name} aria-current={i === (!file ? 0 : draft.review && !isReading ? 2 : 1) ? "step" : undefined}>
             {name}
           </li>
         ))}
       </ol>
+      {!file && saved && (
+        <div className="scan-resume">
+          <h2>Digitalização em andamento</h2>
+          <p>{left === 1 ? "Falta revisar 1 comprovante." : `Faltam ${left} comprovantes para revisar.`} As fotos continuam neste aparelho.</p>
+          <button className="primary-button" onClick={resume}>Continuar de onde parei</button>
+          <button className="text-button" onClick={discard}>Descartar estas fotos</button>
+        </div>
+      )}
       {!file && (
         <>
-          <h2>Adicionar comprovantes</h2>
+          <h2>{week ? "Digitalização semanal" : "Adicionar comprovantes"}</h2>
           <p>
-            Enquadre um comprovante por foto, com o papel plano e luz uniforme. A leitura é feita no
-            dispositivo. Prepare o leitor conectado no primeiro uso.
+            Enquadre um comprovante por foto, com o papel plano e luz uniforme. Você pode escolher várias
+            fotos de uma vez. A leitura é feita no dispositivo; prepare o leitor conectado no primeiro uso.
           </p>
         </>
       )}
@@ -635,11 +710,6 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
         <p>
           Próxima sugestão · {sides[hint.side]} de {longDate(hint.date)}. Confira a data impressa na nova
           foto.
-        </p>
-      )}
-      {file && queue.length > 1 && (
-        <p role="status">
-          {counts.filter((x) => x.saved).length} salvos de {queue.length} imagens
         </p>
       )}
       {!file && (
@@ -666,43 +736,66 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
           </label>
         </>
       )}
-      {file && (
+      {current && file && (
         <>
-          {queue.length > 1 && <strong>Imagem {index + 1} de {queue.length}</strong>}
-          {queue.length > 1 && <progress aria-label="Progresso do lote" value={index} max={queue.length} />}
+          {multi && <QueueStrip
+            title={batchWeek ? "Digitalização semanal" : "Fila de comprovantes"}
+            entries={items.map((item) => ({
+              item,
+              label: itemLabel(item, item.status === "read" ? itemWarnings(item, items, p, today, batchWeek) : [], item.status === "reading" ? percent : undefined),
+            }))}
+            current={current.id}
+            paused={paused}
+            disabled={saving}
+            onOpen={open}
+            onPause={() => setPaused((value) => !value)}
+          />}
+          {multi && (store.failed || items.some((i) => i.status === "reading")) && <p className="scan-note">
+            {store.failed
+              ? "Não foi possível guardar a fila neste aparelho. Revise tudo antes de sair desta tela."
+              : "Mantenha o Jour aberto durante a leitura. Se sair, a fila continua guardada aqui."}
+          </p>}
+          {!!warnings.length && <p className="scan-warnings"><Icon name="alert" size={16} /><span>Confira: {warnings.join(" · ")}.</span></p>}
           <SlipAdjustment
-            key={index}
+            key={current.id}
             file={file}
             gray={gray}
             adjustment={reading?.adjustment}
-            manual={manualOptions}
-            onManual={setManualOptions}
-            onAutomatic={() => void recognize(true)}
-            disabled={busy || saving}
+            manual={draft.manualOptions}
+            onManual={(manualOptions) => set({ manualOptions })}
+            onAutomatic={() => request(current.id, true)}
+            disabled={isReading || saving}
             actions={<>
-              {busy ? (
-                <button className="secondary-button" onClick={cancel}>Cancelar OCR · {stage} · {percent}%</button>
+              {isReading ? (
+                <button className="secondary-button" onClick={() => { stopReading(); if (multi) setPaused(true); }}>
+                  Cancelar OCR{busy ? ` · ${stage} · ${percent}%` : ""}
+                </button>
               ) : (
-                <button className={review ? "secondary-button" : "primary-button"} disabled={saving} onClick={() => void recognize()}>
-                  Reconhecer texto
+                <button className={draft.review ? "secondary-button" : "primary-button"} disabled={saving || !!current.queued} onClick={() => request(current.id)}>
+                  {current.queued ? "Esta é a próxima a ser lida" : "Reconhecer texto"}
                 </button>
               )}
-              {!review && !busy && <button className="text-button" onClick={() => setReview(true)}>Preencher manualmente</button>}
+              {!draft.review && !isReading && <button className="text-button" onClick={() => set({ review: true })}>Preencher manualmente</button>}
             </>}
           />
-          <fieldset hidden={!review || busy} className="form-stack scan-review" disabled={busy || saving}>
+          <fieldset hidden={!draft.review || isReading} className="form-stack scan-review" disabled={isReading || saving}>
             <legend>Revisão do comprovante</legend>
+            {!date && !!weekDays.length && (
+              <div className="scan-days" role="group" aria-label="Escolher o dia do comprovante">
+                <p>De qual dia é este comprovante?</p>
+                {weekDays.map((d) => <button type="button" key={d} className="scan-day" onClick={() => change("date", d)}>{dayChip(d)}</button>)}
+              </div>
+            )}
             <ReadingFields
               reading={reading}
               values={{ date, time, nsr }}
-              onChange={(k, v) => {
-                edited.current.add(k);
-                ({ date: setDate, time: setTime, nsr: setNsr })[k](v);
-                if (k !== "nsr") associate(k === "date" ? v : date, k === "time" ? v : time, reading?.side);
-              }}
+              onChange={change}
               typeField={<label>
                 Tipo
-                <select value={side} onChange={(e) => { edited.current.add("side"); associate(date, time, undefined, e.target.value as Side | ""); }}>
+                <select value={side} onChange={(e) => {
+                  const chosen = e.target.value as Side | "";
+                  edit(current.id, (d) => associate({ ...d, edited: [...new Set([...d.edited, "side" as const])] }, p, today, { side: chosen, hint }));
+                }}>
                   <option value="">Escolher</option>
                   <option value="entry">Entrada</option>
                   <option value="exit">Saída</option>
@@ -734,7 +827,10 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             )}
             <label>
               Ao confirmar
-              <select value={decision} onChange={(e) => { edited.current.add("decision"); setDecision(e.target.value); }}>
+              <select value={decision} onChange={(e) => {
+                const chosen = e.target.value;
+                edit(current.id, (d) => ({ ...d, decision: chosen, edited: [...new Set([...d.edited, "decision" as const])] }));
+              }}>
                 <option value="archive">Apenas arquivar</option>
                 {active && <option value="use">Utilizar horário revisado</option>}
                 {active && <option value="manual">Revisar horário pessoal manualmente</option>}
@@ -744,7 +840,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             {decision === "manual" && (
               <label>
                 Horário pessoal revisado
-                <input type="time" value={personalTime} onChange={(e) => setPersonalTime(e.target.value)} />
+                <input type="time" value={personalTime} onChange={(e) => set({ personalTime: e.target.value })} />
               </label>
             )}
             {!!matches.length && (
@@ -760,8 +856,8 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
                 ))}
                 <select
                   aria-label="Resolver duplicidade"
-                  value={dup}
-                  onChange={(e) => setDup(e.target.value)}
+                  value={draft.duplicate}
+                  onChange={(e) => set({ duplicate: e.target.value })}
                 >
                   <option value="">Escolher</option>
                   <option value="both">Manter ambos com justificativa</option>
@@ -775,14 +871,14 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             )}
             <label>
               Motivo ou observação
-              <input maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+              <input maxLength={1000} value={reason} onChange={(e) => set({ reason: e.target.value })} />
             </label>
-            {queue.length > 1 && <label>Armazenamento do lote
-              <select value={batchChoice || (policy === "ask" ? "" : policy)} onChange={e => { setBatchChoice(e.target.value); setIndividualChoice(""); }}>
+            {multi && <label>Armazenamento do lote
+              <select value={batchChoice || (policy === "ask" ? "" : policy)} onChange={e => { setBatchChoice(e.target.value); set({ storage: "" }); }}>
                 <option value="" disabled>Escolher para o lote</option><option value="photo">Dados e fotografia</option><option value="data">Somente dados</option>
               </select></label>}
             <label>Armazenamento deste comprovante
-              <select value={choice} onChange={e => setIndividualChoice(e.target.value)}>
+              <select value={choice} onChange={e => set({ storage: e.target.value })}>
                 <option value="" disabled>Escolher antes de salvar</option><option value="photo">Dados e fotografia</option><option value="data">Somente dados</option>
               </select></label>
             {choice === "data" && <p>Após salvar, a fotografia deixará de estar disponível para consulta e releitura por OCR.</p>}
@@ -790,35 +886,22 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
               Confirmar e salvar
             </button>
           </fieldset>
-          {queue.length > 1 && (
+          {msg && <p role="status">{msg}</p>}
+          {multi && (
             <button
               className="text-button"
               disabled={saving}
-              onClick={() =>
-                advance({ ignored: true, duplicate: !!matches.length || batch[index]?.duplicate })
-              }
+              onClick={() => settle(current.id, { status: "skipped", duplicate: !!matches.length })}
             >
-              Pular imagem
+              Remover esta foto da fila
             </button>
           )}
-          <button
-            disabled={saving}
-            className="text-button"
-            onClick={() => {
-              if (!scanGuard.current?.()) return;
-              if (queue.length > 1)
-                advance({ ignored: true, duplicate: !!matches.length || batch[index]?.duplicate }, true);
-              else {
-                cancel();
-                reset();
-              }
-            }}
-          >
+          <button disabled={saving} className="text-button" onClick={cancelAll}>
             Cancelar importação
           </button>
         </>
       )}
-      {msg && <p role="status">{msg}</p>}
+      {!file && msg && <p role="status">{msg}</p>}
     </section>
   );
 }
@@ -1437,12 +1520,10 @@ export function ReceiptLibrary({
                 <button
                   className="text-button"
                   onClick={() =>
-                    void write((t) => {
-                      const reviews = { ...t.reviews };
-                      delete reviews[monday(r.date)];
+                    void write((current) => {
+                      const t = reopenWeek(current, r.date);
                       return {
                         ...t,
-                        reviews,
                         receipts: {
                           ...t.receipts,
                           [r.id]: {
@@ -1470,14 +1551,13 @@ export function ReceiptLibrary({
                     void write((t) => {
                       if (JSON.stringify(t.receipts[r.id]) !== JSON.stringify(r))
                         throw Error("O comprovante mudou. Reabra os detalhes.");
-                      const receipts = { ...t.receipts },
-                        reviews = { ...t.reviews };
+                      const reopened = reopenWeek(t, r.date);
+                      const receipts = { ...reopened.receipts },
+                        days = { ...reopened.days };
                       delete receipts[r.id];
-                      delete reviews[monday(r.date)];
-                      const days = { ...t.days };
                       if (days[r.date]?.attachment === r.id)
                         days[r.date] = { ...days[r.date], attachment: undefined };
-                      return { ...t, days, receipts, reviews };
+                      return { ...reopened, days, receipts };
                     });
                 }}
               >

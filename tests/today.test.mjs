@@ -28,14 +28,16 @@ test("programação prevista distingue início, atividade e término em São Pau
 test("ponto usa horários efetivos, tolerância, revisão e comprovantes sem foto", () => {
   const p = fixture();
   const proofId = "4d2334f5-a1fe-4355-95c9-87fa5abaf1e2";
-  assert.equal(todayTracking(p, day, day, "12:00").action, "Registrar entrada");
+  assert.equal(todayTracking(p, day, day, "12:00").action, "Consultar jornada");
+  assert.equal(todayTracking(p, day, day, "12:55").action, "Registrar entrada");
   assert.equal(todayTracking(p, day, day, "13:05").problems.includes("Entrada pendente"), false);
   assert.equal(todayTracking(p, day, day, "13:06").problems.includes("Entrada pendente"), true);
   const entry = { time: "13:01", source: "Comprovante" };
   p.tracking.days[day] = { title: "Prática", shift: { start: "13:00", end: "17:15", early: 5, late: 10 }, history: [], entry };
   p.tracking.receipts[proofId] = { id: proofId, date: day, side: "entry", time: "13:01", linked: true, checked: true, photo: false, absence: "data-only" };
   const current = todayTracking(p, day, day, "15:00");
-  assert.equal(current.action, "Registrar saída");
+  assert.equal(current.action, "Consultar jornada");
+  assert.equal(todayTracking(p, day, day, "17:05").action, "Registrar saída");
   assert.equal(current.remaining, 135);
   assert.equal(current.j.entry.time, "13:01");
   assert.equal(todayTracking(p, day, day, "17:26").problems.includes("Saída pendente"), true);
