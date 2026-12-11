@@ -179,6 +179,12 @@ export function ReadingFields({
             onChange={(e) => onChange(key, e.target.value)}
           />
         </label>
+        {key === "date" && reading?.rejectedDate && !value && <small className="ocr-field-status" data-warning role="status">
+          A leitura indicou {brDate(reading.rejectedDate)}, uma data impossível. Confira na foto e digite a data.
+        </small>}
+        {key === "date" && reading?.contradictedDate && !value && <small className="ocr-field-status" data-warning role="status">
+          A data não foi confirmada: uma leitura indicou {brDate(reading.contradictedDate)}. Confira na foto e digite a data.
+        </small>}
         {reading && state !== "Reconhecido" && <small id={`${fieldId}-${key}`} className="ocr-field-status" data-warning={choices.length > 1 || reading.uncertain[key] || undefined}>{state}</small>}
         {key === "date" && dateWarning(value, saoPauloToday()) && <small className="ocr-field-status" data-warning role="status">{dateWarning(value, saoPauloToday())}</small>}
         {previous && <p>Salvo · {display(key, previous[key]) || "Não informado"}</p>}

@@ -128,8 +128,52 @@ export async function processedImage(file: Blob, opts: typeof imageDefaults) {
     raw.width = filtered.width = 0;
   }
 }
-export function slipPreview(source: HTMLCanvasElement) {
-  const preview = frameSlip(source, imageDefaults, 1040);
+// A sheet cut out of a small photo has letters too small for the OCR, which reads them better enlarged.
+export function enlargeSlip(source: HTMLCanvasElement, target: number) {
+  const k = Math.min(3, target / Math.max(source.width, source.height));
+  if (k <= 1.15) return source;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(source.width * k);
+  canvas.height = Math.round(source.height * k);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+// Brings a sheet to the size at which its print reads best, whatever the resolution of the camera.
+export function sizeSlip(source: HTMLCanvasElement, target: number) {
+  const k = Math.min(3, target / Math.max(source.width, source.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(source.width * k);
+  canvas.height = Math.round(source.height * k);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+// Widens the picture so condensed characters get closer to the shapes the OCR was trained on.
+export function widenSlip(source: HTMLCanvasElement, stretch: number) {
+  const wide = source.width * stretch;
+  // Small sheets are also enlarged; nothing goes past the size used for the other readings.
+  const k = Math.min(Math.max(1, 1400 / wide), 2750 / Math.max(wide, source.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(wide * k);
+  canvas.height = Math.round(source.height * k);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+// `stretch` undoes the widening, so the person sees the receipt in its real proportions.
+export function slipPreview(source: HTMLCanvasElement, stretch = 1) {
+  const narrowed = stretch === 1 ? undefined : document.createElement("canvas");
+  if (narrowed) {
+    narrowed.width = Math.round(source.width / stretch);
+    narrowed.height = source.height;
+    narrowed.getContext("2d")!.drawImage(source, 0, 0, narrowed.width, narrowed.height);
+  }
+  const preview = frameSlip(narrowed ?? source, imageDefaults, 1040);
+  if (narrowed) narrowed.width = 0;
   return canvasBlob(preview).finally(() => { preview.width = 0; });
 }
 
@@ -149,6 +193,19 @@ export function whiteness(source: HTMLCanvasElement) {
   const values = new Uint8Array(width * height);
   for (let i = 0; i < values.length; i++)
     values[i] = Math.min(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]);
+  return values;
+}
+
+// Bright and colourless areas stay light; the stronger the colour, the darker it gets.
+export function neutrality(source: HTMLCanvasElement) {
+  const { width, height } = source;
+  const pixels = source.getContext("2d")!.getImageData(0, 0, width, height).data;
+  const values = new Uint8Array(width * height);
+  for (let i = 0; i < values.length; i++) {
+    const r = pixels[i * 4], g = pixels[i * 4 + 1], b = pixels[i * 4 + 2];
+    const low = Math.min(r, g, b);
+    values[i] = Math.max(0, 2 * low - Math.max(r, g, b));
+  }
   return values;
 }
 
@@ -251,6 +308,38 @@ export function adaptiveSlip(canvas: HTMLCanvasElement) {
   ctx.putImageData(image, 0, 0);
 }
 
+// Evens out the light: each pixel is compared with the paper around it, so a shadow across the sheet
+// no longer hides the print on one side. Turns the canvas grey.
+export function flattenSlip(canvas: HTMLCanvasElement) {
+  const { width, height } = canvas;
+  const gray = luminance(canvas);
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += gray[y * width + x];
+      integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row;
+    }
+  }
+  const radius = Math.round(Math.max(width, height) / 24);
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - radius), bottom = Math.min(height, y + radius + 1);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - radius), right = Math.min(width, x + radius + 1);
+      const mean = (integral[bottom * stride + right] - integral[top * stride + right] -
+        integral[bottom * stride + left] + integral[top * stride + left]) / ((bottom - top) * (right - left));
+      const i = (y * width + x) * 4;
+      const even = gray[y * width + x] / (mean || 1) * 215;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = (even - 128) * 1.2 + 128;
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
 export function excerpt(source: HTMLCanvasElement, box: Region) {
   const pad = Math.max(4, Math.round((box.y1 - box.y0) * 0.25));
   const x = Math.max(0, box.x0 - pad),
@@ -265,6 +354,23 @@ export function excerpt(source: HTMLCanvasElement, box: Region) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(source, x, y, w, h, 0, 0, c.width, c.height);
   return c;
+}
+// One printed line on its own, with letters `tall` pixels high and its width scaled by `across`.
+export function lineSlip(source: HTMLCanvasElement, box: Region, tall: number, across: number) {
+  const height = box.y1 - box.y0;
+  const x = Math.max(0, box.x0 - height), y = Math.max(0, box.y0 - height * 0.15);
+  const w = Math.max(1, Math.min(source.width, box.x1 + height) - x);
+  const h = Math.max(1, Math.min(source.height, box.y1 + height * 0.15) - y);
+  const k = tall / Math.max(1, height), margin = 16;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * k * across)) + margin * 2;
+  canvas.height = Math.max(1, Math.round(h * k)) + margin * 2;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, x, y, w, h, margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
+  return canvas;
 }
 // Stretch the measured tonal range only for low-contrast field crops.
 export function stretchRegion(c: HTMLCanvasElement) {

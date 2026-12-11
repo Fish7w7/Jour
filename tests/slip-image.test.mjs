@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dateWarning } from "../lib/receipts.ts";
-import { assessSlip, keepsContent } from "../lib/slip-assessment.ts";
-import { frameable, scene, scenes, sheet } from "./fixtures/receipt-scene.mjs";
-import { paperRegion, photoRegion, textAxis, textRegion } from "../lib/slip-crop.ts";
+import { agreedDate, dateWarning, impossibleDate, slipCandidates } from "../lib/receipts.ts";
+import { assessSlip, keepsContent, printShape } from "../lib/slip-assessment.ts";
+import { luminance, neutrality, whiteness } from "../lib/slip-image.ts";
+import { frameable, lamplit, scene, scenes, sheet, tablecloth } from "./fixtures/receipt-scene.mjs";
+import { paperRegion, photoRegion, printBlock, sheetAroundPrint, textAxis, textRegion } from "../lib/slip-crop.ts";
 
 test("detecta o papel com margem e identifica um contorno em perspectiva", () => {
   const width = 240, height = 180;
@@ -123,4 +124,104 @@ test("estima a direção das linhas impressas para ler primeiro a orientação p
       cut.set(gray.subarray((y + y0) * photo.width + x0, (y + y0) * photo.width + x0 + width), y * width);
     assert.equal(textAxis(cut, width, height), expected, name);
   }
+});
+
+test("separa o papel de um tecido estampado claro sem cortar o comprovante", () => {
+  for (const angle of [-3, 3, 6]) {
+    const photo = tablecloth(angle);
+    const canvas = { width: photo.width, height: photo.height, getContext: () => ({ getImageData: () => ({ data: photo.rgba }) }) };
+    const channels = [luminance(canvas), whiteness(canvas)];
+    assert.ok(!paperRegion(channels, photo.width, photo.height)?.sure, "só com brilho o estampado se confunde com o papel");
+    const paper = paperRegion(channels, photo.width, photo.height, () => neutrality(canvas));
+    assert.ok(paper?.sure && paper.patterned);
+    for (const { x, y } of photo.sheets[0].corners)
+      assert.ok(x >= paper.box.x0 && x <= paper.box.x1 && y >= paper.box.y0 && y <= paper.box.y1, "papel inteiro no recorte");
+    const area = (paper.box.x1 - paper.box.x0) * (paper.box.y1 - paper.box.y0);
+    assert.ok(area < photo.width * photo.height * 0.45, "o fundo ficou de fora");
+  }
+});
+
+test("um ano impossível nunca conta como data reconhecida", () => {
+  const today = "2026-12-10";
+  for (const date of ["8086-12-09", "2626-12-09", "2026-12-11", "2008-12-09"]) assert.ok(impossibleDate(date, today), date);
+  for (const date of ["2026-12-10", "2026-12-09", "2024-01-15"]) assert.ok(!impossibleDate(date, today), date);
+  const reading = assessSlip({ text: "COMPROVANTE DE REGISTRO DE PONTO\nPIS: 000000000000 09/12/8086 12:57", confidence: 95 });
+  assert.equal(reading.complete, false, "pede outras leituras em vez de encerrar");
+});
+
+test("NSR na linha do CNPJ mantém os zeros e ignora uma sujeira no fim", () => {
+  const nsr = text => slipCandidates(text).nsr;
+  assert.deepEqual(nsr("CNPJ: 00000000000191 NSR: 000123456"), ["000123456"]);
+  assert.deepEqual(nsr("CNPJ: 00000000000191 NSR: 000123456 t"), ["000123456"]);
+  assert.deepEqual(nsr("CNPJ: 00000000000191 NSR: 000123456 :)"), ["000123456"]);
+  assert.deepEqual(nsr("NSR: 000 123 456"), ["000123456"]);
+  assert.deepEqual(nsr("CNPJ: 00000000000191\nPIS: 000000000000"), []);
+});
+
+test("reconhece letras estreitas e mede a inclinação das linhas", () => {
+  const line = (width, drop = 0) => ({
+    confidence: 80, baseline: { x0: 0, y0: 0, x1: 400, y1: drop },
+    words: Array.from({ length: 6 }, () => ({ text: "PONTO", confidence: 80, bbox: { x0: 0, y0: 0, x1: width, y1: 30 } })),
+  });
+  assert.equal(printShape([line(60)]).narrow, true);
+  assert.equal(printShape([line(120)]).narrow, false);
+  assert.ok(Math.abs(printShape([line(60, 20)]).tilt - 2.86) < 0.1);
+  assert.equal(printShape([]).narrow, false);
+});
+
+test("localiza o bloco impresso mesmo com sombra cortando o papel", () => {
+  const width = 360, height = 480;
+  // Lines of narrow strokes on paper whose right half is in shadow, over a plain background with a few lines.
+  const photo = blocks => {
+    const gray = new Uint8Array(width * height).fill(120);
+    for (let y = 0; y < height; y += 90) gray.fill(70, y * width, (y + 3) * width);
+    for (const { x0, y0, x1, y1 } of blocks) {
+      for (let y = y0 - 8; y < y1 + 8; y++) for (let x = x0 - 8; x < x1 + 8; x++) {
+        const ink = y >= y0 && y < y1 && x >= x0 && x < x1 && (y - y0) % 13 < 9 && (x - x0) % 4 < 2;
+        gray[y * width + x] = (ink ? 60 : 215) * (x > (x0 + x1) / 2 ? 0.6 : 1);
+      }
+    }
+    return gray;
+  };
+  const print = { x0: 80, y0: 190, x1: 270, y1: 360 };
+  const box = printBlock(photo([print]), width, height);
+  assert.ok(box && box.x0 < print.x0 && box.y0 < print.y0 && box.x1 > print.x1 && box.y1 > print.y1, "todo o texto no recorte");
+  assert.ok((box.x1 - box.x0) * (box.y1 - box.y0) < width * height * 0.5, "o fundo ficou de fora");
+  assert.equal(printBlock(photo([]), width, height), undefined, "sem texto não há recorte");
+  const two = [{ x0: 40, y0: 40, x1: 200, y1: 150 }, { x0: 120, y0: 300, x1: 300, y1: 420 }];
+  assert.equal(printBlock(photo(two), width, height), undefined, "dois blocos: nenhum é descartado");
+});
+
+test("acha o papel pela cor ao redor das letras quando ele não é o mais claro da foto", () => {
+  for (const options of [{ angle: -3 }, { angle: 2 }, { angle: 5 }, { sideLight: true }]) {
+    const photo = lamplit(options), label = JSON.stringify(options);
+    const canvas = { width: photo.width, height: photo.height, getContext: () => ({ getImageData: () => ({ data: photo.rgba }) }) };
+    const byBrightness = paperRegion([luminance(canvas), whiteness(canvas)], photo.width, photo.height, () => neutrality(canvas));
+    assert.ok(!byBrightness?.sure, "só com brilho e brancura o papel não aparece " + label);
+    const paper = sheetAroundPrint(photo.rgba, photo.width, photo.height);
+    assert.ok(paper?.sure && paper.quad, "encontrado " + label);
+    for (const { x, y } of photo.sheets[0].corners)
+      assert.ok(x >= paper.box.x0 - 2 && x <= paper.box.x1 + 2 && y >= paper.box.y0 - 2 && y <= paper.box.y1 + 2, "papel inteiro " + label);
+    const area = (paper.box.x1 - paper.box.x0) * (paper.box.y1 - paper.box.y0);
+    assert.ok(area < photo.width * photo.height * 0.4, "o fundo ficou de fora " + label);
+  }
+});
+
+test("sem um bloco de texto, a busca pela cor não inventa um recorte", () => {
+  for (const name of ["sem-comprovante", "fundo-parecido", "duas-folhas"]) {
+    const photo = scenes[name]();
+    assert.equal(sheetAroundPrint(photo.rgba, photo.width, photo.height), undefined, name);
+  }
+});
+
+test("em letras estreitas a data só vale quando as leituras concordam", () => {
+  const today = "2026-12-10", date = "2026-12-09";
+  const agreed = (pages, closeups = []) => agreedDate(date, pages, closeups, today);
+  assert.ok(agreed([date, date]));
+  assert.ok(agreed([date], [date]));
+  assert.equal(agreed([date]), false, "uma leitura só não basta");
+  assert.equal(agreed([], [date, date, date]), false, "releituras da mesma linha podem errar juntas");
+  assert.equal(agreed([date, date], ["2026-12-03"]), false, "outra data possível");
+  assert.ok(agreed([date, date], ["2088-12-09", "2026-12-19"]), "datas impossíveis não contradizem");
+  assert.equal(agreed([date, date], ["2088-12-03", "8026-12-03"]), false, "outro dia visto tantas vezes quanto este");
 });

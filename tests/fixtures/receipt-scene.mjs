@@ -29,7 +29,7 @@ export function scene({ width = 315, height = 420, background = [38, 36, 34], gr
   const rgb = new Float32Array(width * height * 3);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      let color = background;
+      let color = typeof background === "function" ? background(x, y) : background;
       for (const paper of sheets) {
         const [a, b, c, d] = paper.corners;
         if (edge(a, b, x, y) < 0 || edge(b, c, x, y) < 0 || edge(c, d, x, y) < 0 || edge(d, a, x, y) < 0) continue;
@@ -82,6 +82,38 @@ export function scene({ width = 315, height = 420, background = [38, 36, 34], gr
     rgba[i * 4 + 3] = 255;
   }
   return { width, height, rgba, sheets };
+}
+
+// A tablecloth of pale squares with strong red lines: in brightness the squares merge with the paper.
+export function tablecloth(angle = 3) {
+  const tints = [[250, 244, 192], [196, 230, 250], [250, 212, 200]], order = [0, 1, 2, 0];
+  const background = (x, y) => x % 90 < 4 || y % 90 < 4 ? [168, 60, 56]
+    : tints[order[(Math.floor(x / 90) + 2 * Math.floor(y / 90)) % 4]];
+  return scene({ background, sheets: [sheet({ x: 105, y: 215, w: 175, h: 180, angle })] });
+}
+
+// A receipt on a checked cloth under a warm lamp: parts of the cloth are lighter than the paper, which is
+// itself yellowish, so brightness cannot tell them apart. With `sideLight`, one side of the paper is lit by
+// a whiter light than the other. The print is narrow strokes, like a point-clock receipt.
+export function lamplit({ angle = 2, sideLight = false } = {}) {
+  const width = 360, height = 480;
+  const paper = sheet({ x: 185, y: 305, w: 210, h: 200, angle });
+  const [a, b, c, d] = paper.corners;
+  const turn = angle * Math.PI / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+  const squares = [[222, 190, 124], [150, 128, 86], [232, 208, 152], [128, 104, 54]];
+  const background = (x, y) => {
+    if ([[a, b], [b, c], [c, d], [d, a]].every(([p, q]) => edge(p, q, x, y) >= 0)) {
+      const u = (x - a.x) * cos + (y - a.y) * sin, v = (y - a.y) * cos - (x - a.x) * sin;
+      if (u > 14 && u < 196 && v > 14 && v < 186 && v % 12 < 8 && u % 5 < 2) return [44, 42, 32];
+      if (!sideLight) return [150, 148, 108];
+      const white = Math.max(0, Math.min(1, 1.5 - u / 80));
+      return [150 + 60 * white, 148 + 58 * white, 108 + 92 * white];
+    }
+    const across = x + y * 0.2, down = y - x * 0.2 + 110;
+    return across % 110 < 5 || down % 110 < 5 ? [160, 70, 50]
+      : squares[(Math.floor(across / 110) + 2 * Math.floor(down / 110)) % 4];
+  };
+  return { ...scene({ width, height, background, grain: 4 }), sheets: [paper] };
 }
 
 export const scenes = {

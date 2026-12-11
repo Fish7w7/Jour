@@ -74,6 +74,83 @@ export function textRegion(lines: Region[], width: number, height: number) {
   if (fraction >= 0.08 && fraction <= 0.85) return box;
 }
 
+// Where the print is, judged by the many short dark strokes of small text. Unlike the outline of the paper, it
+// does not depend on how the light falls across the sheet. Returns a generous box, or nothing when the print is
+// too little, fills the photo or is split between two comparable blocks.
+export function printBlock(gray: Uint8Array, width: number, height: number): Region | undefined {
+  return printArea(gray, width, height)?.around;
+}
+
+// `tight` encloses the print itself; `around` adds the margin of paper that surrounds it.
+function printArea(gray: Uint8Array, width: number, height: number) {
+  const stride = width + 1;
+  const integral = new Uint32Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += gray[y * width + x];
+      integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row;
+    }
+  }
+  const ink = new Uint8Array(width * height), radius = 6;
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius), y1 = Math.min(height, y + radius + 1);
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - radius), x1 = Math.min(width, x + radius + 1);
+      const mean = (integral[y1 * stride + x1] - integral[y0 * stride + x1] - integral[y1 * stride + x0] +
+        integral[y0 * stride + x0]) / ((y1 - y0) * (x1 - x0));
+      ink[y * width + x] = mean > 60 && gray[y * width + x] < mean * 0.75 ? 1 : 0;
+    }
+  }
+  // A cell holds print when ink starts and stops several times across it, which a single line or edge does not.
+  const size = 8, columns = Math.floor(width / size), rows = Math.floor(height / size);
+  const printed = new Uint8Array(columns * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      let across = 0, down = 0, dark = 0;
+      for (let y = row * size; y < (row + 1) * size; y++) {
+        for (let x = column * size; x < (column + 1) * size; x++) {
+          const i = y * width + x;
+          dark += ink[i];
+          if (x > column * size && ink[i] !== ink[i - 1]) across++;
+          if (y > row * size && ink[i] !== ink[i - width]) down++;
+        }
+      }
+      printed[row * columns + column] = Math.max(across, down) >= 12 && dark >= 8 && dark <= 44 ? 1 : 0;
+    }
+  }
+  const seen = new Uint8Array(printed.length);
+  const blocks: (Region & { cells: number })[] = [];
+  for (let start = 0; start < printed.length; start++) {
+    if (!printed[start] || seen[start]) continue;
+    const block = { x0: columns, y0: rows, x1: 0, y1: 0, cells: 0 };
+    const queue = [start];
+    seen[start] = 1;
+    while (queue.length) {
+      const index = queue.pop()!, x = index % columns, y = (index - x) / columns;
+      block.cells++;
+      block.x0 = Math.min(block.x0, x); block.x1 = Math.max(block.x1, x + 1);
+      block.y0 = Math.min(block.y0, y); block.y1 = Math.max(block.y1, y + 1);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy, next = ny * columns + nx;
+          if (nx < 0 || ny < 0 || nx >= columns || ny >= rows || !printed[next] || seen[next]) continue;
+          seen[next] = 1;
+          queue.push(next);
+        }
+      }
+    }
+    blocks.push(block);
+  }
+  blocks.sort((a, b) => b.cells - a.cells);
+  const [main, second] = blocks;
+  if (!main || main.cells < 20 || second && second.cells > main.cells * 0.4) return;
+  const box = { x0: main.x0 * size, y0: main.y0 * size, x1: main.x1 * size, y1: main.y1 * size };
+  const padded = paddedRegion(box, width, height, Math.max(box.x1 - box.x0, box.y1 - box.y0) * 0.12);
+  const fraction = area(padded) / (width * height);
+  if (fraction >= 0.04 && fraction <= 0.7) return { tight: box, around: padded };
+}
+
 export type Paper = {
   // Crop to apply, with a safety margin around the sheet.
   box: Region;
@@ -81,6 +158,8 @@ export type Paper = {
   quad?: Quad;
   // False when the outline is only good enough to suggest in the manual adjustment.
   sure: boolean;
+  // True when it took the second opinion to tell the sheet apart from a patterned background.
+  patterned?: boolean;
 };
 
 type Sheet = {
@@ -310,8 +389,21 @@ const reliable = (sheet: Sheet) => sheet.edges >= 0.74 && sheet.weakest >= 0.4 &
   sheet.solid >= 0.88 && sheet.fit >= 0.9 && sheet.fit <= 1.09 && divergence(sheet.corners) <= 16;
 
 // `channels` are greyscale views of the same photo. The first is luminance; others help with coloured backgrounds.
-export function paperRegion(channels: Uint8Array | Uint8Array[], width: number, height: number): Paper | undefined {
-  const list = Array.isArray(channels) ? channels : [channels];
+// `neutral` is a second opinion, asked for only when those find no reliable sheet: on patterned fabric, light
+// squares merge with the paper in brightness, but not in a view where anything coloured turns dark. It is judged
+// on its own and by the same criteria, and replaces the first answer only when it is sure.
+export function paperRegion(
+  channels: Uint8Array | Uint8Array[], width: number, height: number, neutral?: () => Uint8Array,
+): Paper | undefined {
+  const first = outlined(Array.isArray(channels) ? channels : [channels], width, height);
+  if (first?.sure || !neutral) return first;
+  // The pattern left around a sheet disturbs the reading, so here it is straightened even when a corner reaches
+  // the edge of the photo.
+  const second = outlined([neutral()], width, height, 1);
+  return second?.sure ? { ...second, patterned: true } : first;
+}
+
+function outlined(list: Uint8Array[], width: number, height: number, touchable = 0): Paper | undefined {
   let found: Sheet[] = [];
   for (const channel of list) {
     found = found.concat(search(channel, width, height));
@@ -341,14 +433,17 @@ export function paperRegion(channels: Uint8Array | Uint8Array[], width: number, 
   // Then only the widest outline is suggested, so nothing is cut off.
   const stable = widest.size <= chosen.size * 1.18;
   const sheet = stable ? chosen : widest;
+  return framed(sheet, width, height, stable && reliable(sheet), touchable);
+}
 
-  const { corners } = sheet;
+// The corners pushed outwards, so the crop keeps a safety margin around the sheet.
+function grown(corners: Quad, width: number, height: number) {
   const narrow = Math.min(
     Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
     Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y));
   const pad = Math.max(4, narrow * 0.05);
   const center = corners.reduce((p, q) => ({ x: p.x + q.x / 4, y: p.y + q.y / 4 }), { x: 0, y: 0 });
-  const expanded = corners.map(p => {
+  return corners.map(p => {
     const dx = p.x - center.x, dy = p.y - center.y, distance = Math.hypot(dx, dy) || 1;
     const grow = (distance + pad * Math.SQRT2) / distance;
     return {
@@ -356,12 +451,116 @@ export function paperRegion(channels: Uint8Array | Uint8Array[], width: number, 
       y: Math.max(0, Math.min(height - 1, center.y + dy * grow)),
     };
   }) as Quad;
+}
+
+// The crop for one outline.
+function framed(sheet: Sheet, width: number, height: number, sure: boolean, touchable: number): Paper {
+  const { corners } = sheet;
+  const expanded = grown(corners, width, height);
   const box = paddedRegion({
     x0: Math.min(...expanded.map(p => p.x)), y0: Math.min(...expanded.map(p => p.y)),
     x1: Math.max(...expanded.map(p => p.x)), y1: Math.max(...expanded.map(p => p.y)),
   }, width, height, 1);
   const skew = Math.max(Math.abs(corners[0].y - corners[1].y), Math.abs(corners[3].y - corners[2].y),
     Math.abs(corners[0].x - corners[3].x), Math.abs(corners[1].x - corners[2].x));
-  const sure = stable && reliable(sheet);
-  return { box, quad: sure && !sheet.touching && skew >= 4 ? expanded : undefined, sure };
+  return { box, quad: sure && sheet.touching <= touchable && skew >= 4 ? expanded : undefined, sure };
+}
+
+// Red and green as shares of the total: this stays the same when only the amount of light changes.
+function tint(pixels: ArrayLike<number>, index: number) {
+  const r = pixels[index * 4], g = pixels[index * 4 + 1], sum = r + g + pixels[index * 4 + 2] || 1;
+  return [r / sum, g / sum];
+}
+
+// How much each pixel looks like the paper that surrounds the print. The paper is sampled in a grid across
+// the print, because light from one side gives the two ends of a sheet different colours.
+function paperLikeness(pixels: ArrayLike<number>, gray: Uint8Array, width: number, height: number, around: Region) {
+  const columns = 4, rows = 3;
+  const insetX = (around.x1 - around.x0) * 0.18, insetY = (around.y1 - around.y0) * 0.18;
+  const left = around.x0 + insetX, top = around.y0 + insetY;
+  const wide = around.x1 - insetX - left, tall = around.y1 - insetY - top;
+  const samples: number[][] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const cell: number[] = [];
+      for (let y = Math.round(top + tall * row / rows); y < top + tall * (row + 1) / rows; y++)
+        for (let x = Math.round(left + wide * column / columns); x < left + wide * (column + 1) / columns; x++)
+          cell.push(y * width + x);
+      if (!cell.length) return;
+      cell.sort((a, b) => gray[a] - gray[b]);
+      // The darker part of a cell is the ink.
+      const paper = cell.slice(Math.floor(cell.length * 0.6));
+      const median = (value: (index: number) => number) => paper.map(value).sort((a, b) => a - b)[paper.length >> 1];
+      samples.push([median(i => tint(pixels, i)[0]), median(i => tint(pixels, i)[1]), median(i => gray[i])]);
+    }
+  }
+  const likeness = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const v = Math.max(0, Math.min(rows - 1, (y - top) / tall * rows - 0.5));
+    const row = Math.min(rows - 2, Math.floor(v)), fy = v - row;
+    for (let x = 0; x < width; x++) {
+      const u = Math.max(0, Math.min(columns - 1, (x - left) / wide * columns - 0.5));
+      const column = Math.min(columns - 2, Math.floor(u)), fx = u - column;
+      const a = samples[row * columns + column], b = samples[row * columns + column + 1];
+      const c = samples[(row + 1) * columns + column], d = samples[(row + 1) * columns + column + 1];
+      const local = (k: number) => (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
+      const i = y * width + x, [red, green] = tint(pixels, i);
+      const colour = 1 - Math.hypot(red - local(0), green - local(1)) / 0.045;
+      // Much darker or much lighter than the paper nearby is something else, whatever its colour.
+      const ratio = gray[i] / (local(2) || 1);
+      const light = Math.max(0, Math.min(1, (ratio - 0.75) / 0.15, (1.3 - ratio) / 0.15));
+      likeness[i] = Math.max(0, colour) * light * 255;
+    }
+  }
+  // Averaging each pixel with its neighbours removes the grain that would otherwise break up the outline,
+  // and that differs from one browser to another when it shrinks the photo.
+  const smooth = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let sum = 0, count = 0;
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+          sum += likeness[ny * width + nx];
+          count++;
+        }
+      }
+      smooth[y * width + x] = sum / count;
+    }
+  }
+  return smooth;
+}
+
+function contains(corners: Quad, x: number, y: number) {
+  return corners.every((a, i) => {
+    const b = corners[(i + 1) % 4];
+    return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) >= 0;
+  });
+}
+
+// Finds the sheet starting from its print: the paper is whatever has the colour found around the letters.
+// This does not assume the sheet is the lightest thing in the photo; under a warm lamp a patterned cloth is
+// often lighter. `pixels` are RGBA. The outline is judged by the same criteria as any other, and must also
+// hold the whole block of print, so that a part of the sheet is never taken for all of it.
+export function sheetAroundPrint(pixels: ArrayLike<number>, width: number, height: number): Paper | undefined {
+  const gray = new Uint8Array(width * height);
+  for (let i = 0; i < gray.length; i++)
+    gray[i] = Math.round(0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2]);
+  const print = printArea(gray, width, height);
+  if (!print) return;
+  const likeness = paperLikeness(pixels, gray, width, height, print.around);
+  if (!likeness) return;
+  const { x0, y0, x1, y1 } = print.tight;
+  const dx = (x1 - x0) * 0.05, dy = (y1 - y0) * 0.05;
+  const sheets = [90, 120, 150, 175].flatMap(level => sheetsAt(likeness, width, height, level, 200)).filter(reliable);
+  const whole = sheets.filter(sheet => {
+    const outline = grown(sheet.corners, width, height);
+    return [[x0 + dx, y0 + dy], [x1 - dx, y0 + dy], [x1 - dx, y1 - dy], [x0 + dx, y1 - dy]]
+      .every(([x, y]) => contains(outline, x, y));
+  });
+  if (!whole.length) return;
+  const top = Math.max(...whole.map(sheet => sheet.score));
+  // Among equally good outlines the largest one is the least likely to trim the paper.
+  const best = whole.filter(sheet => sheet.score >= top - 0.1).reduce((a, b) => b.size > a.size ? b : a);
+  // Always straightened: the reading then gets the sheet alone, at a size of its own.
+  return { ...framed(best, width, height, true, 1), quad: grown(best.corners, width, height) };
 }

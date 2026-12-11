@@ -133,7 +133,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     nsr: (reading && uniqueValue(reading, "nsr")) || undefined,
   };
   // Fields the person changed. Reading the photo again keeps them.
-  const edited = useRef(new Set<"date" | "time" | "nsr" | "side">());
+  const edited = useRef(new Set<"date" | "time" | "nsr" | "side" | "decision">());
   const [personalTime, setPersonalTime] = useState("");
   const [decision, setDecision] = useState("archive"),
     [reason, setReason] = useState(""),
@@ -218,6 +218,19 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
     j = journey(date, p);
   const matches = duplicates(Object.values(t.receipts), hash, date, time, nsr),
     existing = side ? j[side] : undefined;
+  // Suggests the punch type and what to do on confirming. Runs after a reading and again when the person
+  // corrects the date or time, never replacing a type or an action they chose themselves.
+  function associate(nextDate: string, nextTime: string, readSide?: Side, chosenSide?: Side | "") {
+    const kept = edited.current;
+    const valid = isCivilDate(nextDate);
+    const suggested = valid && nextTime ? readSide ?? suggestSide(nextTime, journey(nextDate, p)) : "";
+    const nextSide = chosenSide ?? (kept.has("side") ? side : suggested || (hint?.date === nextDate ? hint.side : ""));
+    setSide(nextSide);
+    const open = valid && !dateWarning(nextDate, today) && practical(nextDate, p.overrides);
+    if (!kept.has("decision")) setDecision(open && nextSide && !journey(nextDate, p)[nextSide] ? "use" : "archive");
+    // A chosen action that needs a practical day cannot survive a date without one.
+    else if (!open) setDecision("archive");
+  }
   async function recognize(forceAuto = false) {
     if (!file || busy || saving) return;
     setMsg("");
@@ -251,15 +264,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
       setDate(next.date);
       setTime(next.time);
       setNsr(next.nsr);
-      const suggested = next.date && next.time ? result.side ?? suggestSide(next.time, journey(next.date, p)) : "";
-      const nextSide = kept.has("side") ? side : suggested || (hint?.date === next.date ? hint.side : "");
-      setSide(nextSide);
-      setDecision(
-        next.date && !dateWarning(next.date, today) && practical(next.date, p.overrides) && nextSide &&
-          !journey(next.date, p)[nextSide]
-          ? "use"
-          : "archive",
-      );
+      associate(next.date, next.time, result.side);
       setMsg(
         result.multiple
           ? "Recorte um único documento para continuar."
@@ -690,10 +695,14 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             <ReadingFields
               reading={reading}
               values={{ date, time, nsr }}
-              onChange={(k, v) => { edited.current.add(k); ({ date: setDate, time: setTime, nsr: setNsr })[k](v); }}
+              onChange={(k, v) => {
+                edited.current.add(k);
+                ({ date: setDate, time: setTime, nsr: setNsr })[k](v);
+                if (k !== "nsr") associate(k === "date" ? v : date, k === "time" ? v : time, reading?.side);
+              }}
               typeField={<label>
                 Tipo
-                <select value={side} onChange={(e) => { edited.current.add("side"); setSide(e.target.value as Side | ""); }}>
+                <select value={side} onChange={(e) => { edited.current.add("side"); associate(date, time, undefined, e.target.value as Side | ""); }}>
                   <option value="">Escolher</option>
                   <option value="entry">Entrada</option>
                   <option value="exit">Saída</option>
@@ -725,7 +734,7 @@ export function Scanner({ p, write, today, scanGuard, onFinish, onDay, onLibrary
             )}
             <label>
               Ao confirmar
-              <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <select value={decision} onChange={(e) => { edited.current.add("decision"); setDecision(e.target.value); }}>
                 <option value="archive">Apenas arquivar</option>
                 {active && <option value="use">Utilizar horário revisado</option>}
                 {active && <option value="manual">Revisar horário pessoal manualmente</option>}

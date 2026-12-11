@@ -1,8 +1,10 @@
 import type { Worker, Line, Word } from "tesseract.js";
 import { saoPauloToday } from "./dates";
 import {
+  agreedDate,
   clockCandidate,
   dateWarning,
+  impossibleDate,
   parseSlip,
   multipleSlips,
   serialCandidate,
@@ -12,11 +14,15 @@ import {
 import {
   canvasBlob,
   excerpt,
+  lineSlip,
   slipPreview,
   stretchRegion,
   type SlipOptions,
 } from "./slip-image";
 import type { Region } from "./slip-crop";
+
+// Letter height and width factor of each extra reading of the date and time line in condensed print.
+const lineSizes = [[36, 0.85], [36, 1], [48, 0.85], [64, 1]];
 
 export type Field = "date" | "time" | "nsr";
 export const fieldTitles = { date: "Data", time: "Horário", nsr: "NSR" };
@@ -29,6 +35,10 @@ export type ProofReading = {
   multiple: boolean;
   confidence: number;
   inconsistent: boolean;
+  // A date that was read but cannot be right, or one that another reading contradicts.
+  // It is shown to the person, never filled in.
+  rejectedDate?: string;
+  contradictedDate?: string;
   organization?: string;
   side?: "entry" | "exit";
   adjustment: {
@@ -62,7 +72,7 @@ export async function readThermal(
   const { selectSlipImage, pageLines, recognitionDefaults } = await import("./slip-pipeline");
   check();
   const selected = await selectSlipImage(worker, file, opts, automatic, check, stage);
-  const { data, assessment, raw, prepared } = selected;
+  const { data, assessment, raw, prepared, shown } = selected;
   try {
     const reading: ProofReading = {
       values: { date: [], time: [], nsr: [] },
@@ -75,7 +85,7 @@ export async function readThermal(
       organization: assessment.multiple ? undefined : assessment.clues.organization,
       side: assessment.complete && !assessment.multiple ? assessment.clues.side : undefined,
       adjustment: {
-        preview: await slipPreview(prepared), options: selected.options, crop: selected.crop,
+        preview: await slipPreview(shown, selected.stretch), options: selected.options, crop: selected.crop,
         rectified: selected.rectified, automatic, suggestion: selected.suggestion,
       },
     };
@@ -93,7 +103,10 @@ export async function readThermal(
       const agrees = (key: Field) => all[key].some(value => alternative.values[key].includes(value));
       // A second date for the same punch is surfaced even from a weaker pass: 2026 and 2028 look alike on
       // faded paper, and the person has to choose. Other fields need a confident pass.
-      if (agrees("time") || agrees("nsr")) add("date", alternative.values.date, "Leitura alternativa");
+      // In condensed print the other fields are rarely read identically twice, and there is only one receipt.
+      if (selected.narrow || agrees("time") || agrees("nsr")) add("date", alternative.values.date, "Leitura alternativa");
+      // The clock digits survive condensed print well, so another pass may supply a time the main one missed.
+      if (selected.narrow && !all.time.length) add("time", alternative.values.time, "Leitura alternativa");
       if (alternative.confidence < 72) continue;
       if (agrees("date")) add("time", alternative.values.time, "Leitura alternativa");
       if (agrees("date") && agrees("time")) add("nsr", alternative.values.nsr, "Leitura alternativa");
@@ -108,6 +121,10 @@ export async function readThermal(
       lines.find(l => slipCandidates(l.text).time.length);
     const clockWords = clockLine?.words ?? [];
     const dateAt = words.findIndex((w) => !!parseSlip(w.text).date);
+    // A date with a misread day or month still marks where to look again.
+    const looseDate = /\/\d{2}\/\d{4}/;
+    const punchLine = lines.find((l) => /\bP[I1]S\b/i.test(l.text) && looseDate.test(l.text));
+    const dateWord = words[dateAt] ?? punchLine?.words.find((w) => looseDate.test(w.text));
     const timeAt = clockWords.findIndex(
       (w, i) => (clockLine === stamp ? i > dateAt : /:/.test(w.text)) && !!clockCandidate(w.text),
     );
@@ -132,7 +149,7 @@ export async function readThermal(
           ? [stampTime]
           : [];
     const targets = {
-      date: bounds(words[dateAt] ? [words[dateAt]] : []),
+      date: bounds(dateWord ? [dateWord] : []),
       time: bounds(timeWords),
       nsr: bounds(serialWords),
     };
@@ -140,6 +157,25 @@ export async function readThermal(
       reading.quality.push("A imagem tem poucos pixels. Aproxime a câmera ou fotografe novamente.");
     if (stamp && stamp.bbox.y1 - stamp.bbox.y0 < 17)
       reading.quality.push("O texto está pequeno. Recorte o fundo para aproveitar a resolução do papel.");
+    // Condensed print: the line with the date and time is read again on its own at a few sizes. Each reading
+    // costs a small part of a full one, and a digit mistaken at one size often comes out right at another.
+    const punch = punchLine ?? stamp ?? lines.find((l) => looseDate.test(l.text));
+    const again: string[] = [];
+    if (selected.narrow && punch) {
+      stage("Conferindo data e horário");
+      await worker.setParameters({ ...recognitionDefaults, tessedit_pageseg_mode: PSM.SINGLE_LINE });
+      for (const [tall, across] of lineSizes) {
+        check();
+        // The sizes assume an image already widened for condensed print.
+        const line = lineSlip(raw, punch.bbox, tall, selected.stretch === 1 ? across * 1.5 : across);
+        const found = slipCandidates((await worker.recognize(line)).data.text);
+        line.width = 0;
+        again.push(...found.date);
+        add("date", found.date, "Leitura da linha");
+        if (!all.time.length) add("time", found.time, "Leitura da linha");
+      }
+      check();
+    }
     let retries = 0;
     for (const key of keys) {
       check();
@@ -160,11 +196,12 @@ export async function readThermal(
         key === "time"
           ? stampTime?.confidence
           : key === "date"
-            ? words[dateAt]?.confidence
+            ? dateWord?.confidence
             : serialWords.length
               ? Math.min(...serialWords.map((w) => w.confidence))
               : undefined;
-      const uncertain = wordScore !== undefined && wordScore < 80;
+      // With condensed print a single pass is not enough for the digits, however confident it claims to be.
+      const uncertain = wordScore !== undefined && wordScore < 80 || selected.narrow && key !== "time";
       const value = uniqueValue(reading, key);
       // An implausible date is read again and stays flagged; it is never replaced by another date.
       const implausible = key === "date" && !!dateWarning(value, saoPauloToday());
@@ -175,8 +212,12 @@ export async function readThermal(
       const doubtful = /[68]/.test(value) && (key === "time" || key === "date" && selected.alone);
       const secondLook = key === "date" && doubtful && !reading.uncertain[key];
       if (
-        (retries >= 2 && !secondLook) ||
+        (retries >= (selected.narrow ? 3 : 2) && !secondLook) ||
         all[key].length > 1 ||
+        // The date was already read again, line by line.
+        key === "date" && selected.narrow && !!punch ||
+        // In condensed print the NSR is never filled in (see below), so it is not read again.
+        key === "nsr" && selected.narrow ||
         (value && !reading.uncertain[key] && !doubtful)
       )
         continue;
@@ -207,7 +248,8 @@ export async function readThermal(
       region.processed = await canvasBlob(crop);
     }
     // A receipt without an NSR label has nothing more to find; only a missing date, time or announced NSR does.
-    const missing = !reading.values.date.length || !reading.values.time.length || !!serial && !reading.values.nsr.length;
+    const missing = !reading.values.date.length || !reading.values.time.length ||
+      !selected.narrow && !!serial && !reading.values.nsr.length;
     if (retries < 2 && (!stamp || !serial) && missing) {
       stage("Conferindo o enquadramento");
       check();
@@ -225,12 +267,37 @@ export async function readThermal(
         for (const key of keys) add(key, alternative[key], "Leitura por regiões");
       }
     }
+    // The same reading can be listed twice; it only counts once.
+    const passes = [...new Set([assessment, ...selected.others])];
+    // Readings of the field itself, apart from the full-page passes counted above.
+    const closer = (key: Field) => reading.values[key].filter((r) =>
+      r.source === "Leitura do trecho" || r.source === "Leitura por regiões").map((r) => r.value);
+    // The condensed type of these printers has a slashed zero that often reads as 8, in the same way every
+    // time, so even readings that agree can all be wrong about a long number. The person types the NSR.
+    if (selected.narrow) reading.values.nsr = [];
+    const pages = passes.flatMap((a) => a.values.date);
+    const closeups = [...closer("date"), ...again];
+    const today = saoPauloToday();
+    const impossible = reading.values.date.filter((r) => impossibleDate(r.value, today));
+    if (impossible.length) {
+      reading.values.date = reading.values.date.filter((r) => !impossible.includes(r));
+      if (reading.values.date.length) reading.uncertain.date = true;
+      else reading.rejectedDate = impossible[0].value;
+    }
+    const remaining = uniqueValue(reading, "date");
+    // In condensed print a date is only filled in when the readings agree on it.
+    if (selected.narrow && remaining && !agreedDate(remaining, pages, closeups, today)) {
+      reading.contradictedDate = remaining;
+      reading.rejectedDate = undefined;
+      reading.values.date = [];
+      reading.uncertain.date = true;
+    }
     reading.inconsistent ||= !uniqueValue(reading, "date") || !uniqueValue(reading, "time") ||
       reading.values.nsr.length > 0 && !uniqueValue(reading, "nsr") ||
       !!reading.uncertain.date || !!reading.uncertain.time;
     return reading;
   } finally {
-    raw.width = prepared.width = 0;
+    raw.width = prepared.width = shown.width = 0;
     check();
     await worker.setParameters(recognitionDefaults);
   }

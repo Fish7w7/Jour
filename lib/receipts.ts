@@ -79,6 +79,8 @@ export function slipCandidates(text: string) {
       else continue;
     }
     tail = tail.split(/\s+(?=CNPJ|P[I1]S|ENDERE|EQUIPAMENTO|DATA\b)/i)[0];
+    // A complete number followed by a speck read as one or two characters: the speck is not part of it.
+    tail = tail.replace(/^([\dOIlSBZ]{6,20})[ \t]+\S{1,2}$/i, "$1");
     const serial = serialCandidate(tail);
     if (serial) serials.add(serial);
   }
@@ -95,6 +97,23 @@ export function dateWarning(date: string, today: string) {
   if (!isCivilDate(date)) return "";
   if (date > today) return "Data no futuro. Confira o dia e o ano na foto.";
   return difference(date, today) > 366 ? "Data de mais de um ano atrás. Confira o ano na foto." : "";
+}
+// A punch cannot be in the future, and one from years ago is a misread year. Such a date is never filled in.
+export function impossibleDate(date: string, today: string) {
+  return isCivilDate(date) && (date > today || difference(date, today) > 5 * 366);
+}
+// In condensed print one reading of a date is not enough. It stands when at least two readings give it, no
+// reading gives another date that could be right, and fewer readings point to another day. `pages` are
+// readings of the whole sheet and `closeups` of the line alone. Close-ups see nearly the same picture and can
+// be wrong together, so at least one reading of the whole sheet has to give the date too.
+export function agreedDate(date: string, pages: string[], closeups: string[], today: string) {
+  const readings = [...pages, ...closeups];
+  const votes = readings.filter((other) => other === date).length;
+  const others = readings.filter((other) => other !== date);
+  if (!pages.includes(date) || votes < 2 || others.some((other) => !impossibleDate(other, today))) return false;
+  // With an impossible year the day may still be right. A day in the future of the right year is just wrong.
+  const dissent = others.filter((other) => other.slice(0, 4) !== date.slice(0, 4) && other.slice(5) !== date.slice(5));
+  return dissent.length < votes;
 }
 export function suggestSide(time: string, j: Journey): Side | "" {
   if (!time) return "";
