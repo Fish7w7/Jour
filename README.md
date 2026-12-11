@@ -4,7 +4,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.12.0 — OCR inteligente e Ponto pessoal
+## Jour 1.12.1 — Melhorias na digitalização de comprovantes
 
 - **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
 - **Comprovantes** são enquadrados automaticamente e lidos no próprio aparelho, com revisão antes de salvar.
@@ -15,7 +15,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 | --- | --- |
 | ![Hoje no celular em uma versão anterior](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral em uma versão anterior](docs/screenshots/navigation/lateral.png) |
 
-[Notas da v1.12.0](docs/release-v1.12.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.11.2)
+[Notas da v1.12.1](docs/release-v1.12.1.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.12.0)
 
 ## Rodar localmente
 
@@ -56,4 +56,4 @@ Para repetir a avaliação do OCR, gere o build e execute `node scripts/test-the
 
 ## Limitações conhecidas
 
-Revise a leitura do OCR antes de salvar. Papel muito apagado, vários comprovantes na mesma foto e perspectiva acentuada podem exigir ajuste manual ou uma nova foto. A precisão em papel térmico real, o desempenho no iPhone XR físico e a orientação EXIF em capturas reais ainda aguardam avaliação. O formato visual dos seletores de data depende do navegador e do sistema. GPS em campo, VoiceOver em aparelho e entrega de Web Push com o iPhone bloqueado ainda aguardam verificação. O PDF é gerado pela impressão do navegador e o backup com fotografias tem limite de 128 MB na exportação.
+Revise a leitura do OCR antes de salvar. Papel muito apagado, vários comprovantes na mesma foto e perspectiva acentuada podem exigir ajuste manual ou uma nova foto. Em papel térmico real, a leitura foi conferida no iPhone XR com um único comprovante; outras fotos, impressoras e a orientação EXIF em capturas reais ainda aguardam avaliação. Nas impressoras de letras estreitas, o NSR precisa ser digitado. O formato visual dos seletores de data depende do navegador e do sistema. GPS em campo, VoiceOver em aparelho e entrega de Web Push com o iPhone bloqueado ainda aguardam verificação. O PDF é gerado pela impressão do navegador e o backup com fotografias tem limite de 128 MB na exportação.

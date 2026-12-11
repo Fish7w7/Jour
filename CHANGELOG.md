@@ -1,5 +1,24 @@
 # Histórico de versões
 
+## 1.12.1 — Melhorias na digitalização de comprovantes
+
+### Enquadramento
+
+- O papel passa a ser encontrado também quando está na sombra ou sobre uma toalha estampada, procurando a cor do papel ao redor das letras.
+- Corrigida a perspectiva nesses casos. Quando o recorte não é seguro, a foto continua inteira.
+- A imagem ajustada nivela a iluminação sem transformar a foto em preto e branco chapado.
+
+### Leitura
+
+- Em impressoras térmicas de letras estreitas, a linha de data e hora é relida de perto.
+- Datas impossíveis ou com leituras divergentes ficam em branco, com o motivo indicado.
+- O tipo (entrada ou saída) é sugerido de novo quando você corrige a data ou o horário, sem trocar uma escolha sua.
+
+### Limitações
+
+- Nas letras estreitas, o NSR fica em branco para ser digitado: o zero cortado é confundido com outros algarismos.
+- A data ainda pode ficar em branco em fotos difíceis. Confira sempre os campos antes de salvar.
+
 ## 1.12.0 — OCR inteligente e Ponto pessoal
 
 ### Comprovantes
