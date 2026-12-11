@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.13.0 — Conferência semanal e registro seguro
+
+- Registro rápido disponível somente dentro da tolerância de entrada ou de saída. Registro manual e comprovante continuam sem essa restrição.
+- Conferência semanal com o último dia de prática calculado pelo calendário, situação de cada jornada e resumo antes de concluir.
+- Lançamento de vários dias numa única tela, com revisão antes de salvar.
+- Fila de digitalização: uma foto por vez, com pausa, retomada, nova tentativa e continuação depois de fechar o app.
+- Lembrete semanal com horário próprio ou contado a partir do fim da última jornada. Dias dispensados deixam de contar.
+- Uma conferência desfeita por uma alteração, inclusive ao mesclar um backup, fica registrada no histórico.
+- Conferência semanal mais compacta: pendências primeiro, jornadas conferidas em linhas recolhidas e a digitalização como ação principal.
+- O cartão "Sua semana" usa os mesmos indicadores da conferência, inclusive em dias anteriores ao início do acompanhamento que já têm registros.
+
 ## 1.12.1 — Melhorias na digitalização de comprovantes
 
 ### Enquadramento
