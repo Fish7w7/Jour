@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 1.15.0 — Visual mais claro e gestos
+
+- Hoje mostra entrada, saída prevista e quanto falta numa única barra. "Pendente" aparece somente quando o registro faltou.
+- Na janela do registro rápido, um botão em Hoje abre o painel do ponto e a aba Ponto recebe um selo.
+- Arrastar a faixa de dias troca a semana. Puxar o topo de um painel para baixo fecha, com confirmação quando há rascunho. Tocar na aba atual volta ao topo.
+- Compromissos com horário em coluna e mais espaço para o título. As cores personalizadas são as mesmas em Hoje e no Calendário.
+- Marcas de ponto maiores no Calendário, com cores próprias para jornada completa e para o que pede atenção.
+- Histórico do Ponto em linhas compactas, com dia, horários, situação, duração e total do mês.
+- No registro manual, Entrada e Saída são escolhidas por botões.
+- Aparência mantém Salvar e Descartar visíveis durante a edição.
+- Corrigidos a prévia de Hoje em Aparência, o botão "Revisar" quebrado em duas linhas e a jornada sem saída que continuava como em andamento.
+
 ## 1.14.0 — Ponto pelo aviso
 
 - Tocar em um aviso de entrada ou saída abre um painel com o horário atual e o botão de registro. O painel funciona sem internet e mantém aberto o formulário que estava em edição.
