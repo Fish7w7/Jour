@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.14.0 — Ponto pelo aviso
+
+- Tocar em um aviso de entrada ou saída abre um painel com o horário atual e o botão de registro. O painel funciona sem internet e mantém aberto o formulário que estava em edição.
+- Contagem do tempo até a saída prevista na aba Hoje e no painel, com barra de progresso.
+- Fora da janela do registro rápido, o painel indica o registro manual.
+- Os avisos de entrada e saída informam o horário previsto ou até quando registrar.
+- O aviso da conferência semanal abre direto a conferência.
+
 ## 1.13.0 — Conferência semanal e registro seguro
 
 - Registro rápido disponível somente dentro da tolerância de entrada ou de saída. Registro manual e comprovante continuam sem essa restrição.

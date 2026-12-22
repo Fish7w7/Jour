@@ -4,9 +4,10 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 
 [abrir o Jour](https://jour.portalnexo.workers.dev/)
 
-## Jour 1.13.0 — Conferência semanal e registro seguro
+## Jour 1.14.0 — Ponto pelo aviso
 
 - **Hoje e Datas** reúnem a rotina, o próximo compromisso, o progresso do contrato e o diretório de datas pessoais.
+- **Ponto pelo aviso** abre o registro de entrada ou saída com um toque na notificação e conta o tempo até a saída.
 - **Conferência semanal** mostra o que falta registrar, aceita vários dias de uma vez e digitaliza os comprovantes em fila.
 - **Comprovantes** são enquadrados automaticamente e lidos no próprio aparelho, com revisão antes de salvar.
 - **Calendário e Ponto** preservam o contexto ao abrir e voltar de uma jornada. A barra inferior flutuante vira uma navegação lateral em telas largas.
@@ -16,7 +17,7 @@ Calendário pessoal para acompanhar a rotina de jovem aprendiz, com a programaç
 | --- | --- |
 | ![Hoje no celular em uma versão anterior](docs/screenshots/navigation/mobile.png) | ![Calendário com navegação lateral em uma versão anterior](docs/screenshots/navigation/lateral.png) |
 
-[Notas da v1.13.0](docs/release-v1.13.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.12.1)
+[Notas da v1.14.0](docs/release-v1.14.0.md) · [Histórico de versões](CHANGELOG.md) · [Design System](docs/design-system.md) · [Release anterior](https://github.com/Fish7w7/Jour/releases/tag/v1.13.0)
 
 ## Rodar localmente
 
