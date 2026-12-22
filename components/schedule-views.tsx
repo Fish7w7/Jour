@@ -1,9 +1,10 @@
 import { useId } from "react";
 import type { Appearance } from "../lib/appearance";
 import type { CalendarItem } from "../lib/calendar";
-import { capitalize, formatDate, longDate, shortDate, week } from "../lib/dates";
+import { capitalize, formatDate, longDate, week, weekRange } from "../lib/dates";
 import { agendaDay, contractProgress, eventHours, kinds } from "../lib/schedule";
 import { routineKind } from "../lib/today";
+import { useCalendarGestures } from "./calendar-gestures";
 import { Icon } from "./icon";
 import { Button } from "./ui";
 
@@ -20,15 +21,16 @@ export function WeekStrip({ selected, today, onSelect, onMove, lookup, items }: 
   lookup: DayLookup; items: (date: string) => CalendarItem[];
 }) {
   const dates = week(selected);
+  const gestures = useCalendarGestures(true, onMove, () => {});
   return <section className="routine-week" aria-label="Sua semana">
     <div className="routine-week-heading">
-      <strong>{shortDate(dates[0])} a {shortDate(dates[6])}</strong>
+      <strong>{weekRange(dates[0], dates[6], today)}</strong>
       <div>
         <Button variant="icon" aria-label="Semana anterior" onClick={() => onMove(-1)}><Icon name="left" size={17} /></Button>
         <Button variant="icon" aria-label="Próxima semana" onClick={() => onMove(1)}><Icon name="right" size={17} /></Button>
       </div>
     </div>
-    <div className="week-strip grid grid-cols-7">
+    <div className="week-strip grid grid-cols-7" {...gestures}>
       {dates.map((date, i) => {
         const entry = lookup(date), kind = routineKind(entry);
         const personal = items(date).some(item => item.source === "personal" || item.source === "birthday");

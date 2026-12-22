@@ -25,6 +25,7 @@ import { CalendarSettings } from "./calendar-settings";
 import { calendarDefaults, type CalendarPreferences } from "../lib/calendar-preferences";
 import { PunchSheet } from "./punch-sheet";
 import { usePunchNotice } from "./use-punch-notice";
+import { punchStep } from "../lib/punch-notice";
 import { quickRecord } from "../lib/time-tracking";
 import { TodayView } from "./today-view";
 import { useCivilMinute } from "./civil-clock";
@@ -180,6 +181,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     }
   }
 
+  const [punchOpen, setPunchOpen] = useState(false);
   const scanGuard = useRef<(() => boolean) | null>(null);
   function navigate(target: Tab, fromHistory = false): boolean {
     if (target === tab) return true;
@@ -216,6 +218,12 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     return {...current,tracking:update(current.tracking??emptyTracker)};
   },false,photos,checks);
   function openTracking(date: string, target: TrackingTarget = "journey") {
+    // The punch panel records on the spot, so there is no need to leave the current screen.
+    if (target === "quick" && date === today) {
+      setStorageError("");
+      setPunchOpen(true);
+      return;
+    }
     const origin = tab === "calendar" || tab === "today" ? { tab, scroll: mainRef.current?.scrollTop ?? 0,
       trigger: document.activeElement instanceof HTMLElement ? document.activeElement : undefined } : undefined;
     if (!navigate("tracking")) return;
@@ -223,7 +231,6 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     setTrackingDate(date);
     setTrackingTarget(target);
   }
-  const [punchOpen, setPunchOpen] = useState(false);
   usePunchNotice(ready, ({ date, flag }) => {
     if (!preferences.tracking?.config.enabled) return;
     const current = saoPauloToday(new Date());
@@ -301,7 +308,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
       case "routine-create":
         return { title: "Adicionar à programação", content: <div className="cal-actions">
           <CreationOptions onAdd={type => setOverlay({ kind: "routine-edit", date: overlay.date, type })} />
-          <Button variant="text" onClick={() => setOverlay({ kind: "override", date: overlay.date })}>Ajustar programação do dia</Button>
+          <button type="button" onClick={() => setOverlay({ kind: "override", date: overlay.date })}><Icon name="today" size={18} />Ajustar programação do dia</button>
         </div> };
       case "routine-item":
         return { title: overlay.item.label, content: <ItemDetails item={overlay.item} onEdit={() => editCalendarItem(overlay.item)} /> };
@@ -365,7 +372,10 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
   return <AppBack.Provider value={registerBack}><div className="app-frame" data-compact-header={compactHeader || undefined}>
     <a className="skip-main" href="#main" onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>Ir para o conteúdo</a>
     <AppNavigation tab={tab} tracking={!!preferences.tracking?.config.enabled} online={pwa.online} update={pwa.updateAvailable}
+      punchDue={now => punchStep(preferences, today, now).state === "open"}
       onSettings={() => setOverlay({ kind: "settings" })} onSelect={target => {
+        // Tapping the current tab again returns to its top, as phone apps do.
+        if (tab === target) mainRef.current?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
         if (target === "tracking" && tab !== target) setTrackingTarget("journey");
         navigate(target);
       }} />

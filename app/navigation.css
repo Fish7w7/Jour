@@ -104,3 +104,8 @@
   body:has(.time-print) :is(.app-chrome,.skip-main) { display: none; }
   body:has(.time-print) .app-content { max-width: none; }
 }
+
+/* A punch can be recorded right now. */
+.tab-bar button { position: relative; }
+.tab-due { position: absolute; top: .3rem; inset-inline-start: calc(50% + .5rem); width: .6rem; height: .6rem; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--surface); }
+@media (min-width: 68rem) { .app-chrome .tab-due { position: static; margin-inline-start: auto; } }

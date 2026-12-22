@@ -320,12 +320,11 @@ try {
   }}});
   const punch = page.getByRole("region",{name:"Ponto pessoal"});
   await punch.getByText("Jornada em andamento",{exact:true}).waitFor();
-  await punch.getByText("Pendente",{exact:true}).waitFor();
+  await punch.getByText("Saída prevista",{exact:true}).waitFor();
   const daysWithoutRecords = {...fixtures.tracking.days};
   delete daysWithoutRecords[date];
   await put({...fixtures,tracking:{...fixtures.tracking,days:daysWithoutRecords}});
   await punch.getByText("Entrada prevista",{exact:true}).waitFor();
-  await punch.getByText("Sem registros efetivos.",{exact:true}).waitFor();
 
   await put({...fixtures,tracking:{...fixtures.tracking,days:{...daysWithoutRecords,
     [date]:{...fixtures.tracking.days[date],entry:undefined,exit:undefined,occurrence:"Dispensa informada"},

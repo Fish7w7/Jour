@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { capitalize, longDate, monthGrid, monthLabel, shortDate } from "../lib/dates";
+import { capitalize, longDate, monthGrid, monthLabel, weekRange } from "../lib/dates";
 import { calendarDays, calendarLookup, maxPersonalEvents, emptyDay, filterDays, monthSummary, periodDates, personalLabels, shiftPeriod, type CalendarItem, type PersonalEvent } from "../lib/calendar";
 import { calendarDefaults, categories, viewLabels, type CalendarPreferences, type CalendarView, type Category, type WeekMode } from "../lib/calendar-preferences";
 import type { Preferences } from "../lib/schedule";
@@ -118,14 +118,14 @@ export function CalendarScreen({ active = true, today, selected, onSelect, prefe
     }
   }
 
-  const periodLabel = mode === "week" ? shortDate(period[0].date) + " – " + shortDate(period[6].date) + " · " + period[6].date.slice(0, 4) : capitalize(monthLabel(selected));
+  const periodLabel = mode === "week" ? weekRange(period[0].date, period[6].date, today) : capitalize(monthLabel(selected));
   const periodWord = mode === "week" ? "Semana" : "Mês";
   const checkItem = (current: Preferences, initial: PersonalEvent | undefined) => {
     if (initial && JSON.stringify(current.personalEvents?.find(item => item.id === initial.id)) !== JSON.stringify(initial))
       throw new SettingsConflict("O item mudou. Reabra os detalhes para editar.");
   };
   return <div className="jour-calendar" style={calendarColors(settings.colors)}>
-    <div className="cal-title"><h1>Calendário</h1><div className="cal-title-actions"><Button variant="text" aria-label="Ir para hoje" onClick={() => go(today)}><Icon name="calendar" size={16} />Hoje</Button>
+    <div className="cal-title"><h1>Calendário</h1><div className="cal-title-actions"><Button variant="text" aria-label="Ir para hoje" data-current={selected === today || undefined} onClick={() => go(today)}><Icon name="calendar" size={16} />Hoje</Button>
       <Button variant="icon" className="cal-add" aria-label="Adicionar à data" aria-haspopup="dialog" onClick={e => { e.currentTarget.focus(); setPanel({ kind: "create" }); }}><Icon name="plus" size={20} /></Button></div></div>
     <Feedback tone="success">{notice}</Feedback>
     <div className="cal-layout" data-view={mode}>
@@ -145,7 +145,7 @@ export function CalendarScreen({ active = true, today, selected, onSelect, prefe
         </section>
       </div>
       <div className="cal-secondary cal-touch" key={mode} {...gestures}>
-        {mode !== "agenda" && tracking[selected]&&<button className="time-row time-cal" onClick={event => { event.currentTarget.focus(); onTracking(selected); }}><span><Icon name="flag" size={16}/> Ponto pessoal · {shortDate(selected)}</span><b>{tracking[selected].label} ›</b></button>}
+        {mode !== "agenda" && tracking[selected]&&<button className="time-row time-cal" onClick={event => { event.currentTarget.focus(); onTracking(selected); }}><span><Icon name="punch" size={17}/> Ponto pessoal</span><b>{tracking[selected].label} <Icon name="right" size={15}/></b></button>}
         {mode === "week" && <Segmented label="Modo semanal" className="cal-week-mode" value={weekMode}
           choices={{ overview: "Visão geral", day: "Por dia" }} onChange={changeWeekMode} />}
         {mode === "week" && weekMode === "overview" ? <WeekOverview days={period} today={today} selected={selected}

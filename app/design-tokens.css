@@ -46,6 +46,7 @@
   --bg: #f7f8fb;
   --surface: #fff;
   --muted-surface: #edf0f7;
+  --raised: #fff;
   --ink: #253149;
   --muted: #59667d;
   --line: #e2e7f1;
@@ -94,6 +95,7 @@
   --bg: #10151f;
   --surface: #191f2d;
   --muted-surface: #242d40;
+  --raised: #36425b;
   --ink: #f0f3ff;
   --muted: #acb8ce;
   --line: #303a4e;
@@ -136,6 +138,7 @@
     --bg: #10151f;
     --surface: #191f2d;
     --muted-surface: #242d40;
+    --raised: #36425b;
     --ink: #f0f3ff;
     --muted: #acb8ce;
     --line: #303a4e;

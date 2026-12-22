@@ -209,7 +209,7 @@ try {
   await page.locator(".proof-open").filter({hasText:"13:02"}).click();assert.equal(await button("Remover fotografia").count(),0);
   await close();await tap("Voltar para Ponto");
   await tap("Histórico");await page.getByText("Dezembro de 2026",{exact:true}).waitFor();
-  const historic=page.locator(".history-row").filter({hasText:"03/12/2026"});
+  const historic=page.locator(".history-row").filter({hasText:"3 de dezembro de 2026"});
   await historic.click();await tap("Voltar para Histórico");
   assert.equal(await historic.evaluate(node=>node===document.activeElement),true);
   await tap("Voltar para Ponto");await tap("Pendências");

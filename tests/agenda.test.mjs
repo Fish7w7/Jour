@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addDays, annualDate, difference, easter, isCivilDate, monthGrid, moveMonth, nextAnnual, remaining, saoPauloToday, week } from "../lib/dates.ts";
+import { addDays, annualDate, difference, easter, isCivilDate, monthGrid, moveMonth, nextAnnual, remaining, saoPauloToday, week, weekRange } from "../lib/dates.ts";
 import { agendaDay, contractProgress, eventHours, nextCommitment, schedule, scheduleByDate, upcomingDates, validBirthday } from "../lib/schedule.ts";
 
 test("conversão oficial preserva as datas, encontros e casos de referência", () => {
@@ -82,4 +82,11 @@ test("recorrências fixas e móveis, incluindo a regra de 29 de fevereiro", () =
   assert.ok(!validBirthday(2, 30));
   assert.ok(!validBirthday(12, 1, 2026, "2026-11-05"));
   assert.ok(!isCivilDate("2027-13-01"));
+});
+
+test("intervalo da semana só mostra o ano quando ele muda ou não é o atual", () => {
+  assert.equal(weekRange("2026-12-07", "2026-12-13", "2026-12-10"), "7 a 13 de dezembro");
+  assert.equal(weekRange("2026-11-30", "2026-12-06", "2026-12-10"), "30 de novembro a 6 de dezembro");
+  assert.equal(weekRange("2026-12-28", "2027-01-03", "2026-12-10"), "28 de dezembro de 2026 a 3 de janeiro de 2027");
+  assert.equal(weekRange("2027-01-04", "2027-01-10", "2026-12-10"), "4 a 10 de janeiro de 2027");
 });

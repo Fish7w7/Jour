@@ -69,7 +69,7 @@
 .settings-content .cal-color-settings[open] summary { border-block-end: var(--border-width) solid var(--line); margin-block-end: var(--space-2); }
 
 /* Style the resting surface while keeping the platform picker and its behavior. */
-:is(.settings-content .form-stack, .scan-review) select {
+:is(.settings-content .form-stack, .scan-review, .form-stack) select {
   appearance: none;
   background-color: var(--surface);
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
@@ -80,7 +80,7 @@
 }
 .scan-review select { background-color: var(--bg); }
 @media (forced-colors: active) {
-  :is(.settings-content .form-stack, .scan-review) select { appearance: auto; background-image: none; }
+  :is(.settings-content .form-stack, .scan-review, .form-stack) select { appearance: auto; background-image: none; }
 }
 
 .appearance-preview { padding: var(--settings-inset); background: var(--surface); }
@@ -162,3 +162,10 @@
 .storage-confirm p, .storage-confirm h4 { margin: 0; }
 .proof-storage-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .storage-confirm .slip-photo { max-height: 14rem; object-fit: contain; }
+
+/* Five colours and four tabs still read on the narrowest phones. */
+@media (max-width: 360px) {
+  .accent-option { padding-inline: 0; font-size: .6875rem; letter-spacing: -.01em; }
+  .accent-option > span:last-child, .settings-preview-frame .tab-bar button span { white-space: nowrap; overflow-wrap: normal; }
+  .settings-preview-frame .tab-bar button { padding-inline: 0; font-size: .6875rem; }
+}

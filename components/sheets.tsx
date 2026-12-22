@@ -1,6 +1,6 @@
 import { useBackStep } from "./app-back";
 import { DisclosureTitle } from "./disclosure-title";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
 import { capitalize, countdown, dateKey, formatDate, longDate, moveMonth, nextAnnual } from "../lib/dates";
 import { eventHours, kinds, schedule, validBirthday, type Birthday, type DatePreference, type Override, type ScheduleKind } from "../lib/schedule";
 import { personalReminderTime, validTime } from "../lib/notifications";
@@ -63,12 +63,38 @@ export function Sheet({ title, children, onClose, settings, onBack, backLabel = 
     } else heading.current?.focus({ preventScroll: true });
   }, [title, returnFocusId, restoreScrollTop]);
   const datePanel = variant === "important-date";
+  // Pulling the heading down closes the panel through onClose, so a draft can still ask before leaving.
+  const pull = useRef<{ id: number; y: number; at: number; moved: number } | null>(null);
+  function release(event: PointerEvent<HTMLElement>, cancelled = false) {
+    const state = pull.current;
+    if (!state || state.id !== event.pointerId) return;
+    pull.current = null;
+    const dialog = ref.current!;
+    dialog.style.transform = "";
+    const speed = state.moved / Math.max(1, event.timeStamp - state.at);
+    if (!cancelled && (state.moved > 120 || (state.moved > 36 && speed > .6))) onClose();
+  }
+  const pullHandlers = settings ? undefined : {
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType !== "touch" || !event.isPrimary || (event.target as Element).closest("button")) return;
+      pull.current = { id: event.pointerId, y: event.clientY, at: event.timeStamp, moved: 0 };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      const state = pull.current;
+      if (!state || state.id !== event.pointerId) return;
+      state.moved = Math.max(0, event.clientY - state.y);
+      ref.current!.style.transform = state.moved ? `translateY(${state.moved}px)` : "";
+    },
+    onPointerUp: (event: PointerEvent<HTMLElement>) => release(event),
+    onPointerCancel: (event: PointerEvent<HTMLElement>) => release(event, true),
+  };
   return <dialog ref={ref} className={settings ? "sheet settings-sheet" : datePanel ? "sheet date-preferences-sheet" : "sheet"} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onPointerDown={(event) => { pointerOnBackdrop.current = event.target === event.currentTarget; }}
     onClick={(event) => { if (pointerOnBackdrop.current && event.target === event.currentTarget) onClose(); }}>
     <div className="sheet-content">
-      <div className="sheet-heading">
+      <div className="sheet-heading" data-pull={settings ? undefined : true} {...pullHandlers}>
         {onBack && <Button variant="icon" className="settings-back" aria-label={backLabel} onClick={onBack}><Icon name="left" /></Button>}
         {datePanel ? <div className="date-preferences-title">
           <span className="date-preferences-icon"><Icon name="calendar" size={21} /></span>

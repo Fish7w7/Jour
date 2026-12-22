@@ -56,7 +56,7 @@ Temas Claro, Escuro e Automático usam as mesmas funções e composições. Auto
 | Formulários | `.form-stack`, `.form-columns` e `.field` organizam `<label>`, `<input>`, `<select>`, `<textarea>`, `<fieldset>` e `<legend>`. Mantenha tipos nativos para data, horário e número. Use `aria-describedby` para instruções e mensagens de validação e `aria-invalid` no campo relacionado. Aplique `minmax(0, 1fr)` nas colunas e preserve os ajustes de padding e largura para WebKit. |
 | Navegação | `AppNavigation` e a prévia de Aparência compartilham `NavigationItems`. Hoje, Calendário, Ponto e Datas sempre têm rótulos visíveis. A aba Ponto ocupa espaço apenas quando ativada. Use `aria-current="page"` para o destino, `aria-pressed` para segmentos e `:focus-visible` para indicar foco, inclusive sobre a seleção. O link “Ir para o conteúdo” leva ao `main`. |
 | Cabeçalhos e retorno | Use `.page-heading`, `.section-heading` e `.time-page-heading` nos pontos já integrados. Mostre uma ação de retorno em páginas secundárias com origem válida e uma ação de fechamento em painéis. `useBackStep` encaminha o Voltar do navegador primeiro ao painel, depois à subtela e à aba anterior. O retorno de uma jornada aberta por Hoje ou pelo Calendário recupera o foco, a rolagem e a data consultada. |
-| Painéis | `Sheet` mantém `<dialog>` com cabeçalho e rolagem próprios. O rodapé opcional `actions` aceita botões com `form` para acionar um formulário no corpo. Mantenha a confirmação junto da tarefa e decida no fluxo se fechar requer confirmação. O scanner já possui uma proteção de saída para trabalho em andamento. As margens do cabeçalho, do corpo e do rodapé consideram as safe areas. |
+| Painéis | `Sheet` mantém `<dialog>` com cabeçalho e rolagem próprios. O rodapé opcional `actions` aceita botões com `form` para acionar um formulário no corpo. Mantenha a confirmação junto da tarefa e decida no fluxo se fechar requer confirmação. O scanner já possui uma proteção de saída para trabalho em andamento. As margens do cabeçalho, do corpo e do rodapé consideram as safe areas. No celular, puxar o cabeçalho para baixo chama `onClose`, com a mesma confirmação de rascunho do botão. Ajustes ocupa a tela inteira e dispensa o gesto. |
 | Feedback | `Feedback` tem tons informativo, sucesso, alerta, erro, vazio e carregamento. Regiões de status permanecem disponíveis para mudanças de mensagem. Use `role="alert"` para erros imediatos, texto junto ao controle e `<progress>` acessivelmente rotulado para progresso mensurável. Para destruição, o bloco de confirmação de backup exemplifica ações nomeadas, efeito explicado e cancelamento. |
 | Ícones | SVGs da biblioteca existente. O ícone acompanha o peso do texto e fica oculto à árvore de acessibilidade. Botões que só têm ícone recebem o nome no botão. Na navegação, o texto visível identifica o destino. |
 
@@ -117,9 +117,13 @@ Hierarquia, agrupamento, foco, feedback local e movimento contingente à prefer�
 
 ## Listas de programação e seleção de visualização
 
-- Use `RoutineRow` em Hoje e no Calendário para alinhar horário, título, categoria e informação de simultaneidade. Anotações mantêm o rótulo “Sem horário”. As cores personalizadas do Calendário se aplicam ao símbolo da linha.
-- Use `Segmented` para modos da mesma tela. O fundo e o peso de texto indicam seleção. `aria-pressed` comunica a escolha e o foco conserva seu indicador próprio.
+- Use `RoutineRow` em Hoje e no Calendário para alinhar horário, título, categoria e informação de simultaneidade. Início e fim ficam em duas linhas numa coluna estreita, e o título recebe a largura restante. Anotações mantêm o rótulo “Sem horário”. As cores personalizadas do Calendário se aplicam à barra e ao símbolo da linha nas duas telas.
+- Use `Segmented` para modos da mesma tela. O fundo elevado (`--raised`) e o peso de texto indicam seleção. Dentro do cartão do Calendário, o controle usa abas com linha inferior. `aria-pressed` comunica a escolha e o foco conserva seu indicador próprio.
 - Use `JourneySummary` para exibir previsão e marcações reais no Ponto e nas prévias. Tipo de atividade, estado, tolerância e associação com comprovante mantêm seus rótulos.
+
+- Use `JourneyMeter` para a jornada em andamento: entrada à esquerda, saída prevista à direita e a barra entre as duas. Enquanto a saída ainda está por vir, mostre o horário previsto. “Pendente” fica para o registro que faltou.
+- Quando a janela do registro rápido abre, a ação ocupa a largura do cartão em Hoje e abre o painel do ponto. A aba Ponto recebe um selo no mesmo intervalo, com descrição acessível.
+- No Histórico, cada linha traz dia, horários, situação e duração. Destaque só o que pede revisão ou já foi conferido.
 
 [Relatório da Fase 5](calendar-point-v1.10.0.md).
 

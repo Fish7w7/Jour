@@ -3,7 +3,7 @@ import { Button } from "./ui";
 import { Icon } from "./icon";
 import { DisclosureTitle } from "./disclosure-title";
 import { useMemo, useState } from "react";
-import { brDate,addDays, capitalize, moveMonth, formatDate, monthGrid, monthLabel, week } from "../lib/dates";
+import { brDate,addDays, capitalize, longDate, moveMonth, formatDate, monthGrid, monthLabel, week, weekRange } from "../lib/dates";
 import { schedule, type Preferences } from "../lib/schedule";
 import { timeStatistics } from "../lib/time-statistics";
 import { duration, punctual } from "../lib/time-tracking";
@@ -184,10 +184,11 @@ export function TimeReport({
             setAnchor(range === "Mês" ? moveMonth(anchor || date, -1) : addDays(anchor || date, -7))
           }
         >
-          ‹
+          <Icon name="left" size={18} />
         </button>
-        <b>
-          {brDate(start)} – {brDate(end)}
+        <b aria-live="polite">
+          {range === "Mês" ? capitalize(monthLabel(start)) : range === "Semana" ? weekRange(start, end, today) :
+            range === "Contrato" ? "Todo o contrato" : brDate(start) + " – " + brDate(end)}
         </b>
         <button
           disabled={!["Mês", "Semana"].includes(range)}
@@ -196,7 +197,7 @@ export function TimeReport({
             setAnchor(range === "Mês" ? moveMonth(anchor || date, 1) : addDays(anchor || date, 7))
           }
         >
-          ›
+          <Icon name="right" size={18} />
         </button>
       </div>
       <details>
@@ -258,6 +259,12 @@ export function TimeReport({
               ))}
             </select>
           </label>
+          {mode === "Histórico" && (
+            <label className="check-row">
+              <input type="checkbox" checked={future} onChange={(e) => setFuture(e.target.checked)} />
+              Mostrar jornadas futuras
+            </label>
+          )}
 </>}
       </details>
       {mode === "Estatísticas" ? (
@@ -412,12 +419,6 @@ export function TimeReport({
         </>
       ) : (
         <>
-          {mode === "Histórico" && (
-            <label className="check-row">
-              <input type="checkbox" checked={future} onChange={(e) => setFuture(e.target.checked)} />
-              Mostrar jornadas futuras
-            </label>
-          )}
           {!shown.length && (
             <div className="empty-report">
               {mode === "Pendências" && <Icon name="complete" className="success-icon" size={32} />}
@@ -434,23 +435,32 @@ export function TimeReport({
                     .reverse()
                     .map((r) => (
                       <button className="time-row" key={r.d} onClick={event => { event.currentTarget.focus(); onResolve(r.d, problem); }}>
-                        <b>{brDate(r.d)} <small>{formatDate(r.d,{weekday:"short"})}</small></b>
-                        <span>Revisar <Icon name="right" size={15} /></span>
+                        <b>{capitalize(formatDate(r.d, { weekday: "long", day: "numeric", month: "long" }))}</b>
+                        <span className="report-go">Revisar <Icon name="right" size={15} /></span>
                       </button>
                     ))}
                 </section>
               ))
             : [...historyByMonth].map(([month, records]) => <section key={month} className="report-group">
-                <h3>{capitalize(monthLabel(records[0].d))}</h3>
+                <div className="report-month">
+                  {/* A single month is already named by the period above. */}
+                  <h3>{range === "Mês" ? records.length + (records.length === 1 ? " jornada" : " jornadas") : capitalize(monthLabel(records[0].d))}</h3>
+                  <small>{duration(records.reduce((sum, r) => sum + (r.s.total ?? 0), 0))} registrados</small>
+                </div>
                 {records.map(({d,j,s,proof,problems}) => <button key={d} type="button" className="time-row history-row" onClick={event => {
                   event.currentTarget.focus(); onDay(d);
                 }}>
-                  <span><b>{brDate(d)}</b><small>{formatDate(d,{weekday:"long"})}</small></span>
-                  <span><b>{j.entry?.time ?? "—"} / {j.exit?.time ?? "—"}</b>
-                    <small>{s.total !== undefined && duration(s.total) + " · "}{s.label}
-                      {proof.length > 0 && " · " + proof.length + (proof.length === 1 ? " comprovante" : " comprovantes")}</small>
-                    <small>{j.checked ? "Jornada conferida" : problems.length ? "Precisa de revisão" : ""}</small>
-                  </span><Icon name="right" size={15} />
+                  <span className="history-day"><span className="sr-only">{longDate(d)}</span>
+                    <b aria-hidden="true">{Number(d.slice(-2))}</b><small aria-hidden="true">{formatDate(d,{weekday:"short"}).replace(".", "")}</small></span>
+                  <span className="history-copy">
+                    <b>{j.entry || j.exit ? (j.entry?.time ?? "Sem entrada") + " – " + (j.exit?.time ?? (d === today ? "em andamento" : "sem saída")) : s.label}</b>
+                    {problems.length ? <small data-tone="attention"><Icon name="alert" size={14} />{problems.join(", ")}</small> :
+                      j.checked ? <small data-tone="done"><Icon name="complete" size={14} />Conferida</small> :
+                      (j.entry || j.exit) && <small>{s.label}</small>}
+                    {proof.length > 0 && <small><Icon name="archive" size={14} />{proof.length + (proof.length === 1 ? " comprovante" : " comprovantes")}</small>}
+                  </span>
+                  <span className="history-total">{s.total !== undefined && duration(s.total)}</span>
+                  <Icon name="right" size={15} />
                 </button>)}
               </section>)}
         </>

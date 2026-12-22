@@ -124,12 +124,13 @@ export function AppearanceSettings({ appearance, onPreview, onSave, pending }: {
         </label>)}
       </div>
     </fieldset>
-    <div className="appearance-actions">
-      <Feedback tone={changed ? "info" : "success"}>{changed ? "Alterações ainda não salvas." : notice}</Feedback>
-      <Button type="submit" disabled={pending || !changed} busyLabel={saving ? "Salvando aparência…" : undefined}>Salvar aparência</Button>
-      <div className="settings-actions">
+    <Button variant="text" className="appearance-reset" disabled={pending || saving || !differsFromDefault} onClick={() => preview(appearanceDefaults)}>Restaurar padrão</Button>
+    {/* Pending choices keep the save action in view at any point of the page. */}
+    <div className="appearance-actions" data-changed={changed || undefined}>
+      {changed ? <p role="status" className="muted">Alterações ainda não salvas.</p> : <Feedback tone="success">{notice}</Feedback>}
+      <div className="appearance-save">
         {changed && <Button variant="text" disabled={pending || saving} onClick={() => preview(undefined)}>Descartar alterações</Button>}
-        <Button variant="text" disabled={pending || saving || !differsFromDefault} onClick={() => preview(appearanceDefaults)}>Restaurar padrão</Button>
+        <Button type="submit" disabled={pending || !changed} busyLabel={saving ? "Salvando aparência…" : undefined}>Salvar aparência</Button>
       </div>
     </div>
   </form>;

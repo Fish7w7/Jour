@@ -10,6 +10,7 @@ import {
   monday,
   saoPauloToday,
   week,
+  weekRange,
 } from "../lib/dates";
 import { agendaDay, schedule, type Preferences } from "../lib/schedule";
 import {
@@ -41,13 +42,13 @@ import { journeyLabel } from "../lib/journey-display";
 import { useCivilMinute } from "./civil-clock";
 import { JourneyMeter } from "./journey-meter";
 import { JourneySummary } from "./journey-summary";
-import { Button, Feedback } from "./ui";
+import { Button, Feedback, Segmented } from "./ui";
 import { ProofDifferences } from "./proof-difference";
 import { Icon } from "./icon";
 import { ReceiptLibrary, Scanner } from "./time-receipts";
 import type { TrackingTarget } from "../lib/today";
 import { TimeReport } from "./time-report";
-import { WeekReview, weekRange } from "./week-review";
+import { WeekReview } from "./week-review";
 import { dayMark, dayMarks, weekGlance } from "./week-status";
 import { weekReview } from "../lib/weekly-review";
 
@@ -233,7 +234,11 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
       {!trail.length && onReturn && <Button variant="icon" className="compact-back" aria-label={"Voltar para " + returnTo} onClick={onReturn}>
         <Icon name="left" size={19} />
       </Button>}
-      <h1>{area === "Jornada" ? "Ponto pessoal" : area}</h1>
+      <h1 tabIndex={-1}>{area === "Jornada" ? "Ponto pessoal" : area}</h1>
+      {area === "Jornada" && date !== today && <Button variant="text" className="jour-date-today" onClick={event => {
+        event.currentTarget.parentElement?.querySelector("h1")?.focus({ preventScroll: true });
+        show(today);
+      }}>Hoje</Button>}
     </div>
   );
   const mj = journey(manual, p);
@@ -271,10 +276,6 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
           <button aria-label="Próximo dia" onClick={() => show(addDays(date, 1))}>
             <Icon name="right" />
           </button>
-          <Button variant="text" className="jour-date-today" onClick={() => show(today)} disabled={date === today}>
-            {date === today ? <Icon name="today" size={18} /> : "Hoje"}
-            {date === today && <span className="sr-only">Data atual</span>}
-          </Button>
         </div>
       )}
       {area === "Jornada" ? (
@@ -649,13 +650,10 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                   onChange={(e) => setManual(e.target.value)}
                 />
               </label>
-              <label>
-                Tipo
-                <select value={side} onChange={(e) => setSide(e.target.value as Side)}>
-                  <option value="entry">Entrada</option>
-                  <option value="exit">Saída</option>
-                </select>
-              </label>
+              <Segmented label="Tipo de registro" value={side} choices={sides} onChange={(value) => {
+                panelDraft.current = true;
+                setSide(value);
+              }} />
               <label>
                 Horário
                 <input key={manual + side} type="time" name="time" required defaultValue={mj[side]?.time} />

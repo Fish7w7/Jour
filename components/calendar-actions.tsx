@@ -90,7 +90,7 @@ export function PersonalForm({ date, type, initial, count, pending, onSave, onDe
 
 export function CreationOptions({ onAdd }: { onAdd: (type: PersonalEvent["type"]) => void }) {
   return <>
-    <button type="button" onClick={() => onAdd("appointment")}><Icon name="plus" size={18} />Adicionar compromisso pessoal</button>
+    <button type="button" onClick={() => onAdd("appointment")}><Icon name="calendar" size={18} />Adicionar compromisso pessoal</button>
     <button type="button" onClick={() => onAdd("note")}><Icon name="edit" size={18} />Adicionar anotação</button>
     <button type="button" onClick={() => onAdd("reminder")}><Icon name="bell" size={18} />Adicionar lembrete</button>
   </>;

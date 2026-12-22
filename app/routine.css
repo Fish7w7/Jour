@@ -16,7 +16,7 @@
 .routine-week-heading strong { font-size: var(--text-support); color: var(--muted); }
 .routine-week-heading div { display: flex; }
 .routine-week-heading .icon-button { border: 0; background: transparent; box-shadow: none; }
-.routine-week .week-strip { padding: 0; margin: 0; gap: 2px; }
+.routine-week .week-strip { padding: 0; margin: 0; gap: 2px; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
 .routine-week .week-day { min-width: 0; min-height: var(--touch-target); padding-block: var(--space-1); gap: 0; font-size: var(--text-caption); border-radius: var(--radius-control); }
 .routine-week .week-day strong { font-size: var(--text-label); }
 .routine-week .week-day[aria-current="date"] { text-decoration: underline; text-underline-offset: .16em; }
@@ -59,21 +59,24 @@
 .routine-list { border-block: 1px solid var(--line); }
 .routine-list li + li { border-top: 1px solid var(--line); }
 .routine-row, .routine-milestone {
-  display: grid; grid-template-columns: minmax(4rem, .31fr) minmax(0, 1fr) auto; align-items: center;
-  gap: var(--space-2); padding: var(--space-2) var(--space-1);
+  display: grid; grid-template-columns: 3.35rem minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-3); padding: var(--space-2) var(--space-1);
   min-height: var(--touch-target); width: 100%; text-align: start; border-radius: var(--space-2);
 }
 .routine-row:focus-visible, .routine-milestone:focus-visible { outline-offset: -2px; }
-.routine-slot { display: grid; justify-items: start; align-content: center; gap: .1rem; font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--muted); }
-.routine-slot svg { color: var(--accent); }
-.routine-row[data-category="hospital"] .routine-slot svg { color: var(--jour-blue); }
-.routine-row[data-category="senac"] .routine-slot svg { color: var(--purple); }
-.routine-row[data-category="holiday"] .routine-slot svg { color: var(--amber); }
+.routine-row { --row-category: var(--category, var(--sage)); }
+.routine-row[data-category="hospital"] { --row-category: var(--category, var(--jour-blue)); }
+.routine-row[data-category="senac"] { --row-category: var(--category, var(--purple)); }
+.routine-row[data-category="holiday"] { --row-category: var(--category, var(--amber)); }
+.routine-slot { display: grid; align-self: stretch; align-content: center; line-height: 1.35; font-size: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--muted); border-inline-end: 3px solid var(--row-category); }
+.routine-slot[data-timed] > span:first-child { color: var(--ink); font-weight: 690; }
+.routine-row-kind { display: flex; align-items: center; gap: var(--space-1); }
+.routine-row-kind svg { flex: none; color: var(--row-category); }
 .routine-row-copy { display: grid; line-height: 1.35; }
 .routine-row-copy strong, .routine-milestone strong { overflow-wrap: anywhere; font-size: var(--text-label); font-weight: 690; }
 .routine-row-copy small, .routine-milestone small { color: var(--muted); font-size: var(--text-caption); }
 .routine-row-arrow { color: var(--muted); }
-.routine-next-card { border-inline-start: 2px solid var(--line); padding-inline-start: var(--space-2); }
+.routine-next-card { border-block: 1px solid var(--line); padding-block-start: var(--space-2); }
 .routine-next-card > time { display: block; padding-inline: var(--space-1); color: var(--accent); font-weight: 680; font-size: var(--text-caption); }
 .routine-next-card > time span { font-weight: 520; color: var(--muted); }
 .routine-milestone { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
@@ -85,16 +88,23 @@
 .routine-punch[data-warning] .routine-punch-icon { color: var(--warning); }
 .routine-punch[data-state="complete"]:not([data-warning]) .routine-punch-icon { color: var(--success); }
 .routine-punch[data-state="running"] .routine-punch-facts > div:first-child dd { color: var(--accent); }
+.routine-punch-facts dd[data-planned] { color: var(--muted); }
+.routine-punch-facts dd[data-missing] { color: var(--warning); }
 .routine-punch[data-state="planned"] .routine-punch-facts dd { color: var(--muted); }
 .routine-punch-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); }
 .routine-punch-header > div { flex: 1 1 auto; line-height: 1.35; }
 .routine-punch-header h2 { font-size: var(--text-label); font-weight: 740; }
 .routine-punch-header strong { font-size: var(--text-caption); color: var(--muted); }
 .routine-punch-header .text-button { padding-inline: var(--space-1); margin-inline-start: auto; }
-.routine-punch-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,5rem),1fr)); gap: var(--space-2); }
+/* Entry at the start, exit at the end: the bar below links the two times. */
+.routine-punch-facts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
 .routine-punch-facts div { display: flex; flex-direction: column; min-width: 0; }
+.routine-punch-facts div:last-child:not(:first-child) { text-align: end; }
+.routine-punch-facts div:nth-child(2):not(:last-child) { text-align: center; }
+.routine-punch > p.muted { font-size: var(--text-caption); }
+.routine-punch > .quick-punch { margin-top: var(--space-2); text-align: center; }
 .routine-punch-facts dt { color: var(--muted); font-size: var(--text-caption); }
-.routine-punch-facts dd { margin-block-start: auto; font-weight: 720; font-variant-numeric: tabular-nums; }
+.routine-punch-facts dd { margin-block-start: auto; font-size: var(--text-section); line-height: 1.3; font-weight: 740; font-variant-numeric: tabular-nums; }
 .routine-punch-warning { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-caption); color: var(--warning); }
 .routine-punch-warning svg { align-self: center; }
 @media (max-width: 360px) {
@@ -105,6 +115,9 @@
 .routine-milestones .routine-list { border-block: 0; }
 .routine-milestone { padding-block: var(--space-1); }
 .routine-milestone > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); }
+/* The preview stacks these parts without the page's named areas. */
+.routine-preview { grid-template-columns: minmax(0, 1fr); }
+.routine-preview > * { grid-area: auto; }
 .routine-preview .routine-heading { margin: 0; }
 .routine-preview h1 { font-size: var(--text-section); }
 .dates-heading { margin-bottom: var(--space-3); }

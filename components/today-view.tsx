@@ -6,6 +6,7 @@ import { activityMoment, birthdayOccurrences, contractStatus, nextRoutine, relat
 import { timeNow } from "../lib/time-tracking";
 import { reviewPrompt } from "../lib/weekly-review";
 import type { Appearance } from "../lib/appearance";
+import { calendarColors } from "./calendar-indicators";
 import { useCivilMinute } from "./civil-clock";
 import { DateHeading, Hero, SectionHeading, WeekStrip, type Entry } from "./schedule-views";
 import { JourneyMeter } from "./journey-meter";
@@ -36,7 +37,7 @@ export function TodayView({ active = true, today, date, onSelect, preferences, s
   const add = <Button variant="text" aria-haspopup="dialog" onClick={e => {
     e.currentTarget.focus({ preventScroll: true }); onCreate(date);
   }}><Icon name="plus" size={17} /> {additionalItems.length ? "Adicionar" : "Adicionar à programação"}</Button>;
-  return <div className="routine-page">
+  return <div className="routine-page" style={calendarColors(preferences.calendar?.colors ?? {})}>
     <DateHeading today={today} date={date} onReset={() => onSelect(today)} />
     <div className="routine-layout">
       <WeekStrip selected={date} today={today} lookup={day => agendaDay(day, overrides)} items={lookup}
@@ -89,6 +90,9 @@ function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTr
   const hasProof = tracking && (tracking.j.attachment ||
     Object.values(preferences.tracking?.receipts ?? {}).some(receipt => receipt.date === date && receipt.linked));
   const missingMark = tracking?.s.waived ? "—" : "Pendente";
+  const punchNow = tracking?.target === "quick";
+  // While the journey runs, the exit is still ahead: show the scheduled time instead of a missing record.
+  const counting = tracking?.remaining !== undefined && !!tracking.j.entry && !!now;
   const review = date === today && now ? reviewPrompt(preferences, today, now) : undefined;
   return <div className="routine-day">
     <Hero entry={entry} style={style} moment={moment ? moment.label : undefined} departure={departureTime && now && now <= departureTime ? departureTime : undefined}
@@ -96,19 +100,20 @@ function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTr
     {tracking && <section className="routine-punch" aria-label="Ponto pessoal" data-state={state} data-warning={tracking.problems.length ? true : undefined}>
       <div className="routine-punch-header">
         <Icon name="punch" size={18} className="routine-punch-icon" />
-        <div><h2>Ponto pessoal</h2><strong>{state === "planned" && !tracking.j.occurrence && !tracking.s.problems.length ? "Jornada prevista" : state === "running" && date === today && !tracking.j.occurrence ? "Jornada em andamento" : tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
-        <Button variant="text" onClick={event => { event.currentTarget.focus({ preventScroll: true }); onTracking(date, tracking.target); }}>{tracking.action} <Icon name="right" size={15} /></Button>
+        <div><h2>Ponto pessoal</h2><strong>{state === "planned" && !tracking.j.occurrence && !tracking.s.problems.length ? "Jornada prevista" : state === "running" && date === today && !tracking.j.occurrence && tracking.punch.state !== "closed" ? "Jornada em andamento" : tracking.label}{tracking.j.checked && " · Dados conferidos"}</strong></div>
+        <Button variant="text" onClick={event => { event.currentTarget.focus({ preventScroll: true }); onTracking(date, punchNow ? "journey" : tracking.target); }}>{punchNow ? "Consultar jornada" : tracking.action} <Icon name="right" size={15} /></Button>
       </div>
       <dl className="routine-punch-facts">
         <div><dt>{state === "planned" ? "Entrada prevista" : "Entrada registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.start : tracking.j.entry?.time ?? missingMark}</dd></div>
-        <div><dt>{state === "planned" ? "Saída prevista" : "Saída registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.end : tracking.j.exit?.time ?? missingMark}</dd></div>
         {tracking.s.total !== undefined && <div><dt>Duração</dt><dd>{shortDuration(tracking.s.total)}</dd></div>}
+        <div><dt>{state === "planned" || counting ? "Saída prevista" : "Saída registrada"}</dt><dd data-planned={counting || undefined} data-missing={(!counting && !tracking.j.exit && state === "running") || undefined}>{state === "planned" || counting ? tracking.j.shift.end : tracking.j.exit?.time ?? missingMark}</dd></div>
       </dl>
-      {tracking.remaining !== undefined && tracking.j.entry && now &&
-        <JourneyMeter entry={tracking.j.entry.time} end={tracking.j.shift.end} now={now} />}
-      {tracking.punch.state === "waiting" ? <p className="muted">Registro rápido de {tracking.punch.side === "entry" ? "entrada" : "saída"} a partir das {tracking.punch.from}.</p> :
-        tracking.punch.state === "closed" ? <p className="muted">Janela de registro rápido encerrada.</p> :
-        state === "planned" && <p className="muted">Sem registros efetivos.</p>}
+      {counting && <JourneyMeter entry={tracking.j.entry!.time} end={tracking.j.shift.end} now={now} />}
+      {punchNow ? <div className="quick-punch">
+        <Button aria-haspopup="dialog" onClick={event => { event.currentTarget.focus({ preventScroll: true }); onTracking(date, "quick"); }}>{tracking.action}</Button>
+        <small>Disponível até {tracking.punch.until}</small>
+      </div> : tracking.punch.state === "waiting" ? <p className="muted">Registro rápido de {tracking.punch.side === "entry" ? "entrada" : "saída"} a partir das {tracking.punch.from}.</p> :
+        tracking.punch.state === "closed" && <p className="muted">Janela de registro rápido encerrada.</p>}
       {hasProof && <Button variant="text" onClick={event => {
         event.currentTarget.focus({ preventScroll: true }); onTracking(date, "proofs");
       }}><Icon name="archive" size={16} /> Ver comprovante associado</Button>}

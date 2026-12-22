@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { addDays, brDate, capitalize, formatDate, monday, saoPauloToday } from "../lib/dates";
+import { addDays, brDate, capitalize, formatDate, monday, saoPauloToday, weekRange } from "../lib/dates";
 import { kinds, type Preferences } from "../lib/schedule";
 import { sides, type Side, type WriteTracker } from "../lib/time-model";
 import { duration, punctual, timeNow } from "../lib/time-tracking";
@@ -18,16 +18,6 @@ const count = (n: number, one: string, many: string) => n + " " + (n === 1 ? one
 const weekday = (date: string) => capitalize(formatDate(date, { weekday: "long" })).replace("-feira", "");
 const month = (date: string) => formatDate(date, { month: "short" }).replace(".", "");
 const dayName = (date: string) => weekday(date) + ", " + Number(date.slice(8)) + " " + month(date);
-
-// The year only appears when it is not the current one, or when the week crosses into another.
-export function weekRange(start: string, end: string, today: string) {
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  const to = { day: "numeric", month: "long" } as const;
-  const full = { ...to, year: "numeric" } as const;
-  const from = start.slice(0, 7) === end.slice(0, 7) ? String(Number(start.slice(8)))
-    : formatDate(start, sameYear ? to : full);
-  return from + " a " + formatDate(end, sameYear && end.slice(0, 4) === today.slice(0, 4) ? to : full);
-}
 
 const hasMarks = (d: WeekDay) => !!(d.day.entry || d.day.exit);
 const openReceipts = (d: WeekDay) =>

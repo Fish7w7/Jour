@@ -86,6 +86,7 @@
 .cal-actions { display: grid; }
 .cal-actions > button { display: flex; align-items: center; gap: .65rem; min-height: 44px; padding: .45rem .25rem; border-bottom: 1px solid var(--line); text-align: start; }
 .cal-actions > button svg { color: var(--accent); }
+.cal-actions > button:last-child { border-bottom: 0; }
 .cal-actions > p { margin: .3rem 0; }
 .cal-copy, .cal-copy textarea { display: block; width: 100%; }
 .cal-previews { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
@@ -174,7 +175,12 @@
 .cal-marks[data-style="backgrounds"] .cal-segments { inset: 2px; border-radius: var(--space-2); }
 .cal-segments i { width: min(.32rem, 2cqi); height: .32rem; }
 .cal-marks small { white-space: nowrap; font-size: min(.65rem, 4cqi); }
-.cal-week-mode { display: grid; margin-bottom: var(--space-3); }
+.cal-week-mode { display: grid; margin-bottom: 0; }
+.cal-secondary { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; }
+/* On its own, the control reads as a track with a raised choice; inside the picker it stays a row of tabs. */
+.cal-modes:not(.cal-picker > *) button[aria-pressed="true"] { background: var(--raised); box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 18%, transparent); border-radius: calc(var(--radius-control) - var(--space-1)); }
+.cal-title-actions .text-button[data-current] { background: transparent; color: var(--muted); }
+.cal-agenda-punch { display: inline-flex; align-items: center; gap: var(--space-1); padding-inline: var(--space-1); font-size: var(--text-support); }
 .cal-filters { gap: var(--space-1); padding-block-start: var(--space-2); }
 .cal-filters button { min-height: var(--touch-target); gap: .35rem; padding-inline: .45rem; font-size: var(--text-caption); }
 .cal-filter-check { width: 1.12em; height: 1.12em; flex: none; border: 0; background: transparent; }
@@ -190,8 +196,6 @@
 .cal-plan-date b { font-variant-numeric: tabular-nums; }
 .cal-plan-items .cal-events { border: 0; }
 .cal-plan-items .cal-events li:first-child { border-top: 0; }
-.cal-events .routine-row[data-category] .routine-slot svg { color: var(--category); }
-.cal-events .routine-row, .routine-page .routine-row { grid-template-columns: minmax(min(30%, 6.3rem), .29fr) minmax(0, 1fr) auto; }
 .cal-events li + li { border-top: 1px solid var(--line); }
 .cal-events .routine-row-copy { min-width: 0; }
 .cal-events .cal-note-excerpt { max-width: 100%; }
@@ -199,7 +203,7 @@
 .cal-summary { padding: 0; min-width: 0; overflow-wrap: anywhere; background: transparent; border: 0; border-radius: 0; }
 .cal-secondary .time-row.time-cal { min-height: var(--touch-target); padding-block: var(--space-1); border-radius: var(--radius-control); box-shadow: none; flex-wrap: wrap; gap: 0 var(--space-2); }
 /* On narrow screens the status moves whole to its own line instead of splitting both texts. */
-.cal-secondary .time-cal > b { margin-inline-start: auto; white-space: nowrap; }
+.cal-secondary .time-cal > b { display: inline-flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; white-space: nowrap; }
 .cal-summary h2 { font-size: var(--jour-section); font-weight: 700; margin-block-end: var(--space-1); }
 .cal-summary header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); }
 .cal-summary .cal-summary-primary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2); }

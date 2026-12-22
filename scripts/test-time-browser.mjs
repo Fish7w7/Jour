@@ -110,13 +110,13 @@ try {
   await click("Próximo dia");
   await click("Registro manual");
   await shot("06-manual");
-  await page.getByRole("dialog").locator("select").selectOption("exit");
+  await page.getByRole("dialog").getByRole("button", { name: "Saída", exact: true }).click();
   await label("Horário").fill("17:03");
   await label("Motivo da correção").fill("Conferência fictícia");
   await click("Salvar horário");
   await page.getByText("Registro manual salvo.").waitFor();
   await click("Registro manual");
-  await page.getByRole("dialog").locator("select").selectOption("exit");
+  await page.getByRole("dialog").getByRole("button", { name: "Saída", exact: true }).click();
   await label("Horário").fill("17:02");
   await label("Motivo da correção").fill("Revisão fictícia");
   await click("Salvar horário");

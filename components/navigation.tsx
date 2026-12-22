@@ -1,4 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { timeNow } from "../lib/time-tracking";
+import { useCivilMinute } from "./civil-clock";
 import { Icon } from "./icon";
 import { Button } from "./ui";
 
@@ -10,21 +12,28 @@ const destinations = [
 ] as const;
 export type Tab = typeof destinations[number]["id"];
 
-export function NavigationItems({ tab, tracking, onSelect }: { tab: Tab; tracking: boolean; onSelect: (tab: Tab) => void }) {
+export function NavigationItems({ tab, tracking, due, onSelect }: { tab: Tab; tracking: boolean; due?: boolean; onSelect: (tab: Tab) => void }) {
   return <div className="tab-bar" data-ponto={tracking}>
     {destinations.filter(item => item.id !== "tracking" || tracking).map(({id, name, icon}) =>
-      <button type="button" key={id} data-destination={id} aria-current={id === tab ? "page" : undefined} onClick={() => onSelect(id)}>
-        <Icon name={icon} size={22} /><span>{name}</span>
+      <button type="button" key={id} data-destination={id} aria-current={id === tab ? "page" : undefined}
+        aria-describedby={due && id === "tracking" ? "punch-due" : undefined} onClick={() => onSelect(id)}>
+        <Icon name={icon} size={22} /><span>{name}</span>{due && id === "tracking" && <i className="tab-due" aria-hidden="true" />}
       </button>)}
   </div>;
 }
 
-export function AppNavigation({ tab, tracking, online, update, onSelect, onSettings }: {
+export function AppNavigation({ tab, tracking, online, update, punchDue, onSelect, onSettings }: {
   tab: Tab; tracking: boolean; online: boolean; update: boolean; onSelect: (tab: Tab) => void; onSettings: () => void;
+  /** Whether a punch can be recorded at the given time. */
+  punchDue: (now: string) => boolean;
 }) {
+  const [now, setNow] = useState<string>();
+  useCivilMinute(at => setNow(timeNow(at)), tracking);
+  const due = tracking && !!now && punchDue(now);
   return <div className="app-chrome">
     <div className="app-identity brand"><img className="brand-icon" alt="" src="/icon-192.png" width="38" height="38" /><strong>Jour</strong></div>
-    <nav className="tab-dock" aria-label="Navegação principal"><NavigationItems tab={tab} tracking={tracking} onSelect={onSelect} /></nav>
+    <nav className="tab-dock" aria-label="Navegação principal"><NavigationItems tab={tab} tracking={tracking} due={due} onSelect={onSelect} />
+      {due && <span id="punch-due" hidden>Hora de registrar o ponto</span>}</nav>
     <div className="app-header-actions">
       {!online && <span className="offline-pill" role="status"><Icon name="offline" size={16} /> Offline</span>}
       <Button variant="icon" className="settings-button" aria-label={update ? "Abrir ajustes, atualização disponível" : "Abrir ajustes"}

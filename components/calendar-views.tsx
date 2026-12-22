@@ -58,7 +58,7 @@ export function DayGrid({ days, selected, today, weekly, indicator, onSelect, tr
           aria-pressed={selected === date} aria-label={longDate(date) + ". " + description+(tracking[date]?". Ponto: "+tracking[date].label:"")}
           onKeyDown={e => keyDown(e, date)} onClick={() => onSelect(date)}>
           <span className="cal-number">{Number(date.slice(-2))}</span>
-          {tracking[date]?.symbol&&<small className="time-cal-mark" aria-hidden="true">{tracking[date].symbol}</small>}
+          {tracking[date]?.symbol&&<small className="time-cal-mark" data-tone={tracking[date].symbol === "!" ? "attention" : tracking[date].symbol === "✓" ? "done" : undefined} aria-hidden="true">{tracking[date].symbol}</small>}
           <Indicators style={indicator} kinds={visible.map(item => item.category)} />
         </button>;
       })}
@@ -107,7 +107,7 @@ export function AgendaList({ days, start, selected, today, onEarlier, onActions,
     {groups.map(day => <section key={day.date} data-selected={day.date === selected}>
       <DayHeading date={day.date} today={today} onActions={onActions} />
       <EventList items={day.visible} onOpen={onOpen} />
-      {tracking[day.date]&&<button className="text-button" onClick={event => { event.currentTarget.focus(); onTracking(day.date); }}>Ponto · {tracking[day.date].label}</button>}
+      {tracking[day.date]&&<button className="text-button cal-agenda-punch" onClick={event => { event.currentTarget.focus(); onTracking(day.date); }}><Icon name="punch" size={16} />Ponto: {tracking[day.date].label} <Icon name="right" size={14} /></button>}
     </section>)}
     {!groups.length && <p className="cal-empty">{range.some(day => day.items.length)
       ? "Os filtros ocultaram todos os compromissos deste período." : "Nenhum compromisso registrado neste período."}</p>}

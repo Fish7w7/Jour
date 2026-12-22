@@ -114,3 +114,13 @@ export function easter(year: number) {
 }
 
 export const brDate = (date: string) => date.split("-").reverse().join("/");
+
+// The year only appears when it is not the current one, or when the week crosses into another.
+export function weekRange(start: string, end: string, today: string) {
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  const to = { day: "numeric", month: "long" } as const;
+  const full = { ...to, year: "numeric" } as const;
+  const from = start.slice(0, 7) === end.slice(0, 7) ? String(Number(start.slice(8)))
+    : formatDate(start, sameYear ? to : full);
+  return from + " a " + formatDate(end, sameYear && end.slice(0, 4) === today.slice(0, 4) ? to : full);
+}
