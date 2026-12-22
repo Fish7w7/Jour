@@ -39,6 +39,7 @@ import { Sheet } from "./sheets";
 import { shortDuration } from "../lib/today";
 import { journeyLabel } from "../lib/journey-display";
 import { useCivilMinute } from "./civil-clock";
+import { JourneyMeter } from "./journey-meter";
 import { JourneySummary } from "./journey-summary";
 import { Button, Feedback } from "./ui";
 import { ProofDifferences } from "./proof-difference";
@@ -122,7 +123,6 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
     end = minutes(j.shift.end),
     inWindow = Math.abs(n - start) <= j.shift.early,
     outWindow = Math.abs(n - end) <= j.shift.late;
-  const elapsed = j.entry && date === today ? Math.max(0, n - minutes(j.entry.time)) : 0;
   const period = week(date);
   const grouped = useMemo(() => receiptsByDate(t.receipts), [t.receipts]);
   const files = grouped.get(date) ?? [];
@@ -293,12 +293,7 @@ export function TimeScreen({ returnTo, onReturn, initialTarget, scanGuard, p, to
                     <small>{new Intl.NumberFormat("pt-BR", { signDisplay: "exceptZero" }).format(s.total - (end - start))} min em relação à previsão</small>
                   </div>}
                   {date === today && !j.exit && !s.waived && active && (!c.startDate || date >= c.startDate || !!t.days[date]) && <>
-                    {j.entry && n < end && <div className="shift-meter">
-                      <span>Faltam <strong>{shortDuration(end - n)}</strong> para a saída prevista</span>
-                      <progress aria-label="Tempo decorrido até a saída prevista"
-                        value={Math.min(elapsed, Math.max(1, end - minutes(j.entry.time)))} max={Math.max(1, end - minutes(j.entry.time))} />
-                      <small>{shortDuration(elapsed)} desde a entrada registrada</small>
-                    </div>}
+                    {j.entry && <JourneyMeter entry={j.entry.time} end={j.shift.end} now={now} />}
                     {!j.entry && punch.state !== "closed" && !punch.missed.length && <p className="shift-time-context">{n < start ? "Início previsto em " + shortDuration(start - n) :
                       n < end ? "Atividade prevista em andamento · Entrada sem registro" : "Horário previsto encerrado · Entrada sem registro"}</p>}
                   </>}

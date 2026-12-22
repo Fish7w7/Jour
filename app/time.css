@@ -952,6 +952,13 @@
 
 /* Quick punch */
 .quick-punch { display: grid; gap: var(--space-1); }
+.punch-panel { display: grid; gap: var(--space-3); text-align: center; padding-block: var(--space-2); }
+.punch-panel p { margin: 0; }
+.punch-panel-status { display: grid; color: var(--muted); }
+.punch-panel-status strong { color: var(--ink); font-size: var(--text-display); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.punch-panel[data-state="recorded"] .punch-panel-status strong { color: var(--success); }
+.punch-panel-action { width: 100%; min-height: 3.75rem; font-size: var(--text-section); }
+.punch-panel .shift-meter { text-align: start; }
 .quick-punch small, .quick-punch-note { color: var(--muted); font-size: var(--text-caption); }
 .quick-punch-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-3); margin: 0; }
 .quick-punch-note .text-button { min-height: var(--touch-target); margin: 0; padding-inline: 0; }

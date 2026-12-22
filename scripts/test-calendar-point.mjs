@@ -200,7 +200,7 @@ try {
   await page.locator(".shift-state").getByText("Anterior ao acompanhamento",{exact:true}).waitFor();
   await page.getByLabel("Data da jornada").fill("2026-12-08");
   await page.getByText("Jornada futura",{exact:true}).waitFor();
-  assert.equal(await page.locator(".shift-meter").count(),0);
+  assert.equal(await page.locator(".time-shift .shift-meter").count(),0);
   await put(complete,date+"T21:30:00Z");await tab("Ponto");
   await page.getByText("Jornada completa",{exact:true}).waitFor();await shot("ponto-completo");
   await tap("Comprovantes");await page.getByText("Fotografia não armazenada",{exact:false}).first().waitFor();

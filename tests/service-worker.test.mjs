@@ -33,4 +33,15 @@ test("Service Worker exibe avisos visíveis, aceita atualização e abre apenas 
   await dispatch("notificationclick", { notification: { close: () => navigation.push("close") } });
   await dispatch("message", { data: "apply-update" });
   assert.deepEqual(navigation, ["close", "/", "close", "focus", "update"]);
+
+  // A time tracking reminder leads to its punch, whether the app is closed or open. Others only open the app.
+  navigation.length = 0;
+  const tap = (tag) => dispatch("notificationclick", { notification: { tag, close: () => {} } });
+  client.postMessage = (message) => { navigation.push(message.id); };
+  await tap("ponto:2026-12-10:entryOpen");
+  await tap("today:2026-12-10");
+  client = undefined;
+  await tap("ponto:2026-12-10:exitOpen");
+  await tap("today:2026-12-10");
+  assert.deepEqual(navigation, ["ponto:2026-12-10:entryOpen", "focus", "focus", "/?aviso=ponto%3A2026-12-10%3AexitOpen", "/"]);
 });

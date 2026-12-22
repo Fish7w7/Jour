@@ -53,6 +53,7 @@ export function timeAlerts(
   const result: { time: string; id: string; title: string; body?: string }[] = [];
   for (const flag of plan.rules.flags) {
     let time = plan.rules.review;
+    let title: string = reminderNames[flag];
     let body: string | undefined;
     if (flag === "weekly") {
       const last = week(day).filter((d) => work(d) && !plan.off?.includes(d)).at(-1);
@@ -82,8 +83,20 @@ export function timeAlerts(
             : at + tol + 1;
       if (n < 0 || n >= 1440) continue;
       time = clock(n);
+      const side = entry ? "entrada" : "saída";
+      const from = clock(Math.max(0, at - tol)), until = clock(Math.min(1439, at + tol));
+      if (flag.endsWith("Before")) {
+        title = (entry ? "Entrada" : "Saída") + " às " + clock(at);
+        body = "O registro rápido fica disponível das " + from + " às " + until + ".";
+      } else if (flag.endsWith("Due")) {
+        title = (entry ? "Entrada" : "Saída") + " sem registro";
+        body = "O registro rápido encerrou às " + until + ". Toque para lançar o horário manualmente.";
+      } else {
+        title = flag.endsWith("Last") ? "Último minuto para registrar a " + side : "Hora de registrar a " + side;
+        body = "Toque para registrar no Jour até " + until + ".";
+      }
     }
-    result.push({ time, id: "ponto:" + day + ":" + flag, title: reminderNames[flag], ...(body && { body }) });
+    result.push({ time, id: "ponto:" + day + ":" + flag, title, ...(body && { body }) });
   }
   return result;
 }

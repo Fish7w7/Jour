@@ -95,7 +95,7 @@ try {
   await button("Registrar saída agora").waitFor();
   await time("17:00");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await page.locator(".shift-meter").scrollIntoViewIfNeeded();
+  await page.locator(".time-shift .shift-meter").scrollIntoViewIfNeeded();
   await page.locator("main").evaluate((n) => n.scrollTo(0, 0));
   await shot("04-em-andamento");
   await time("20:02");

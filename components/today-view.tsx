@@ -8,6 +8,7 @@ import { reviewPrompt } from "../lib/weekly-review";
 import type { Appearance } from "../lib/appearance";
 import { useCivilMinute } from "./civil-clock";
 import { DateHeading, Hero, SectionHeading, WeekStrip, type Entry } from "./schedule-views";
+import { JourneyMeter } from "./journey-meter";
 import { Button } from "./ui";
 import { RoutineRow } from "./routine-row";
 import { Icon } from "./icon";
@@ -101,10 +102,10 @@ function LiveRoutine({ active, entry, today, preferences, style, onDetails, onTr
       <dl className="routine-punch-facts">
         <div><dt>{state === "planned" ? "Entrada prevista" : "Entrada registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.start : tracking.j.entry?.time ?? missingMark}</dd></div>
         <div><dt>{state === "planned" ? "Saída prevista" : "Saída registrada"}</dt><dd>{state === "planned" ? tracking.j.shift.end : tracking.j.exit?.time ?? missingMark}</dd></div>
-        {(tracking.s.total !== undefined || tracking.remaining !== undefined) && <div><dt>{tracking.s.total !== undefined ? "Duração" : "Até a saída"}</dt>
-          <dd>{tracking.s.total !== undefined ? shortDuration(tracking.s.total) : tracking.remaining !== undefined
-            ? shortDuration(tracking.remaining) : "—"}</dd></div>}
+        {tracking.s.total !== undefined && <div><dt>Duração</dt><dd>{shortDuration(tracking.s.total)}</dd></div>}
       </dl>
+      {tracking.remaining !== undefined && tracking.j.entry && now &&
+        <JourneyMeter entry={tracking.j.entry.time} end={tracking.j.shift.end} now={now} />}
       {tracking.punch.state === "waiting" ? <p className="muted">Registro rápido de {tracking.punch.side === "entry" ? "entrada" : "saída"} a partir das {tracking.punch.from}.</p> :
         tracking.punch.state === "closed" ? <p className="muted">Janela de registro rápido encerrada.</p> :
         state === "planned" && <p className="muted">Sem registros efetivos.</p>}

@@ -23,6 +23,9 @@ import { emptyTracker, type PhotoChecks, type WriteTracker } from "../lib/time-m
 import { canRecover, mergeBackup } from "../lib/time-files";
 import { CalendarSettings } from "./calendar-settings";
 import { calendarDefaults, type CalendarPreferences } from "../lib/calendar-preferences";
+import { PunchSheet } from "./punch-sheet";
+import { usePunchNotice } from "./use-punch-notice";
+import { quickRecord } from "../lib/time-tracking";
 import { TodayView } from "./today-view";
 import { useCivilMinute } from "./civil-clock";
 import { CreationOptions, ItemDetails, PersonalForm } from "./calendar-actions";
@@ -220,6 +223,16 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
     setTrackingDate(date);
     setTrackingTarget(target);
   }
+  const [punchOpen, setPunchOpen] = useState(false);
+  usePunchNotice(ready, ({ date, flag }) => {
+    if (!preferences.tracking?.config.enabled) return;
+    const current = saoPauloToday(new Date());
+    if (/^(entry|exit)/.test(flag) && date === current) {
+      setToday(current);
+      setStorageError("");
+      setPunchOpen(true);
+    } else if (!overlay && !punchOpen) openTracking(date, flag === "weekly" ? "week" : "journey");
+  });
   function editCalendarItem(item: CalendarItem) {
     if (item.source === "birthday") {
       const birthday = preferences.birthdays.find(value => value.id === item.sourceId);
@@ -362,7 +375,7 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
       else if (top < 12 && compactHeader) setCompactHeader(false);
     }}>
       <div className="app-content" data-screen={tab}>
-      {storageError && !overlay && <p role="alert" className="storage-alert">{storageError}</p>}
+      {storageError && !overlay && !punchOpen && <p role="alert" className="storage-alert">{storageError}</p>}
       <div hidden={tab !== "today"}><TodayView active={tab === "today"} today={today} date={selectedWeek} onSelect={date => setWeekDate(date === today ? undefined : date)}
         preferences={preferences} style={cardStyle} onDetails={openDetails} onItem={openRoutineItem}
         onCreate={date => setOverlay({ kind: "routine-create", date })} onTracking={openTracking}
@@ -444,5 +457,14 @@ export function Agenda({ initialToday, releases }: { initialToday: string; relea
         {sheet.content}
       </div>
     </Sheet>}
+    {/* Rendered last: it opens above any panel, so a form being edited stays untouched. */}
+    {punchOpen && <PunchSheet preferences={preferences} today={today} pending={blocked} error={storageError}
+      onClose={() => { setPunchOpen(false); setStorageError(""); }}
+      onRecord={(side, instant) => writeTracker(current => quickRecord(current, preferences, side, instant))}
+      onManual={overlay || tab === "tracking" ? undefined : side => {
+        setPunchOpen(false);
+        setStorageError("");
+        openTracking(today, side === "entry" ? "manual-entry" : "manual-exit");
+      }} />}
   </div></AppBack.Provider>;
 }

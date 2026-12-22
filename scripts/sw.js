@@ -56,10 +56,16 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  // The tag carries the reminder id, so the tap does not depend on notification.data.
+  const tag = event.notification.tag;
+  const notice = typeof tag === "string" && tag.startsWith("ponto:") ? tag : undefined;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const app = windows.find((client) => ["/", "/index.html"].includes(new URL(client.url).pathname));
-    if (app) return app.focus();
-    return self.clients.openWindow("/");
+    if (app) {
+      if (notice) app.postMessage({ type: "open-notice", id: notice });
+      return app.focus();
+    }
+    return self.clients.openWindow(notice ? "/?aviso=" + encodeURIComponent(notice) : "/");
   })());
 });
